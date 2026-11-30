@@ -118,7 +118,8 @@ export async function createSession(reply: FastifyReply, accountId: string): Pro
   );
   void reply.setCookie(COOKIE_NAME, token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: 'none',
+    secure: true,
     path: '/',
     maxAge: config.sessionTtlSeconds,
   });
@@ -127,7 +128,7 @@ export async function createSession(reply: FastifyReply, accountId: string): Pro
 export async function destroySession(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const token = request.cookies?.[COOKIE_NAME];
   if (token) await cache.del(sessionKey(tokenHash(token)));
-  void reply.clearCookie(COOKIE_NAME, { path: '/' });
+  void reply.clearCookie(COOKIE_NAME, { path: '/', sameSite: 'none', secure: true });
 }
 
 export async function accountFromRequest(request: FastifyRequest): Promise<AccountRow | null> {
