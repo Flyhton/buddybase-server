@@ -1,0 +1,16 @@
+[Unit]
+Description=KidsPlace parent dashboard (Vite preview)
+After=network-online.target kidsplace-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kidsplace-v2
+EnvironmentFile=/opt/kidsplace-v2/.env
+ExecStart=/usr/bin/corepack pnpm --filter @kidsplace/web preview --host 0.0.0.0 --port 5173
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,134 @@
+import { and, desc, eq, lt, or } from 'drizzle-orm';
+import type { MessageView, RoomView } from '@kidsplace/shared';
+import type { AccountRow } from './auth.js';
+import { getFriendship } from './friendships.js';
+import { db } from './db/client.js';
+import { accounts, friendships, messages, roomMembers, rooms } from './db/schema.js';
+import { emitMessage } from './events.js';
+import { id, now } from './crypto.js';
+
+type RoomRow = typeof rooms.$inferSelect;
+type MessageRow = typeof messages.$inferSelect;
+
+export function toRoomView(room: RoomRow, memberCount: number): RoomView {
+  return {
+    id: room.id,
+    name: room.name,
+    type: room.type,
+    createdBy: room.createdBy,
+    createdAt: room.createdAt,
+    memberCount,
+  };
+}
+
+export function toMessageView(message: MessageRow): MessageView {
+  return {
+    id: message.id,
+    roomId: message.roomId,
+    authorId: message.authorId,
+    body: message.body,
+    createdAt: message.createdAt,
+    editedAt: message.editedAt ?? null,
+    deletedAt: message.deletedAt ?? null,
+  };
+}
+
+export async function createRoom(account: AccountRow, input: { name: string; type: 'text' | 'voice' }): Promise<RoomView> {
+  const roomId = id('rom');
+  await db.transaction(async (tx) => {
+    await tx.insert(rooms).values({
+      id: roomId,
+      name: input.name,
+      type: input.type,
+      createdBy: account.id,
+      friendshipId: null,
+      createdAt: now(),
+    });
+    await tx.insert(roomMembers).values({ roomId, accountId: account.id, joinedAt: now() });
+  });
+  return toRoomView((await db.select().from(rooms).where(eq(rooms.id, roomId)))[0]!, 1);
+}
+
+export async function listRooms(account: AccountRow): Promise<RoomView[]> {
+  const rows = await db.select().from(rooms).where(or(eq(rooms.type, 'text'), eq(rooms.type, 'voice')));
+  const memberRows = await db.select().from(roomMembers);
+  const counts = new Map<string, number>();
+  for (const member of memberRows) counts.set(member.roomId, (counts.get(member.roomId) ?? 0) + 1);
+  return rows.map((room) => toRoomView(room, counts.get(room.id) ?? 0));
+}
+
+async function memberCount(roomId: string): Promise<number> {
+  return (await db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId))).length;
+}
+
+export async function getRoom(roomId: string): Promise<RoomRow | undefined> {
+  return (await db.select().from(rooms).where(eq(rooms.id, roomId)))[0];
+}
+
+export async function ensureCanUseRoom(account: AccountRow, roomId: string): Promise<RoomRow> {
+  const room = await getRoom(roomId);
+  if (!room) throw new Error('ROOM_NOT_FOUND');
+
+  if (room.type === 'dm') {
+    if (!room.friendshipId) throw new Error('NOT_ALLOWED');
+    const friendship = await getFriendship(room.friendshipId);
+    if (!friendship || friendship.status !== 'approved') throw new Error('FRIENDSHIP_NOT_APPROVED');
+    const member = await db.select().from(roomMembers)
+      .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.accountId, account.id)));
+    if (!member.length) throw new Error('NOT_A_MEMBER');
+    return room;
+  }
+
+  const member = await db.select().from(roomMembers)
+    .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.accountId, account.id)));
+  if (!member.length) {
+    await db.insert(roomMembers).values({ roomId, accountId: account.id, joinedAt: now() });
+  }
+  return room;
+}
+
+export async function joinRoom(account: AccountRow, roomId: string): Promise<RoomView> {
+  const room = await ensureCanUseRoom(account, roomId);
+  return toRoomView(room, await memberCount(room.id));
+}
+
+export async function listMessages(roomId: string, limit: number, before?: number): Promise<MessageView[]> {
+  const rows = before
+    ? await db.select().from(messages)
+        .where(and(eq(messages.roomId, roomId), lt(messages.createdAt, before)))
+        .orderBy(desc(messages.createdAt)).limit(limit)
+    : await db.select().from(messages)
+        .where(eq(messages.roomId, roomId))
+        .orderBy(desc(messages.createdAt)).limit(limit);
+  return rows.reverse().map(toMessageView);
+}
+
+export async function addMessage(account: AccountRow, roomId: string, body: string): Promise<MessageView> {
+  await ensureCanUseRoom(account, roomId);
+  const message: MessageRow = {
+    id: id('msg'),
+    roomId,
+    authorId: account.id,
+    body,
+    createdAt: now(),
+    editedAt: null,
+    deletedAt: null,
+  };
+  await db.insert(messages).values(message);
+  const view = toMessageView(message);
+  emitMessage(roomId, view);
+  return view;
+}
+
+export async function roomMemberIds(roomId: string): Promise<string[]> {
+  return (await db.select().from(roomMembers).where(eq(roomMembers.roomId, roomId))).map((row) => row.accountId);
+}
+
+export async function accountIdsOfChildren(parentId: string): Promise<string[]> {
+  return (await db.select().from(accounts).where(eq(accounts.parentAccountId, parentId))).map((row) => row.id);
+}
+
+export async function friendshipParticipantIds(): Promise<Set<string>> {
+  const rows = await db.select().from(friendships).where(eq(friendships.status, 'approved'));
+  return new Set(rows.flatMap((row) => [row.requesterId, row.addresseeId]));
+}

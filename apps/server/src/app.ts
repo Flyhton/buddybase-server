@@ -1,0 +1,371 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
+import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS } from '@kidsplace/shared';
+import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, type AccountRow } from './auth.js';
+import { config } from './config.js';
+import { cache, presenceKey } from './cache.js';
+import { childApprove, getFriendship, listFriendships, parentDecision, requestFriendship } from './friendships.js';
+import { events } from './events.js';
+import { now } from './crypto.js';
+import { db } from './db/client.js';
+import { accountType, accounts, auditLog } from './db/schema.js';
+import { addMessage, createRoom, ensureCanUseRoom, getRoom, joinRoom, listMessages, listRooms, roomMemberIds } from './rooms.js';
+import { createVoiceToken, joinWaiting, leaveWaiting, livekitConfigured, removeVoiceParticipant, waitingCount } from './voice.js';
+import { emitVoiceWaiting } from './events.js';
+import { enforceLimits, type EnforcedSession } from './enforcement.js';
+import { notifyParents, trySendMail } from './mail.js';
+import { getRules, getUsageStatus, setRules, startSession, endSession, tickSession } from './usage.js';
+import { eq } from 'drizzle-orm';
+
+const errorCodes: Record<string, number> = {
+  EMAIL_TAKEN: 409, USERNAME_TAKEN: 409, ALREADY_EXISTS: 409, SELF_REQUEST: 400,
+  USER_NOT_FOUND: 404, CHILDREN_ONLY: 403, ADULT_ONLY: 403, NOT_ALLOWED: 403,
+  NOT_YOUR_CHILD: 403, REJECTED: 409, ROOM_NOT_FOUND: 404,
+  FRIENDSHIP_NOT_APPROVED: 403, NOT_A_MEMBER: 403, INVALID_TARGET: 403,
+  VOICE_NOT_CONFIGURED: 503, VOICE_LIMIT: 403, USAGE_LIMIT: 403,
+};
+
+async function assertUsageAllowed(account: AccountRow): Promise<void> {
+  if (account.accountType !== 'child') return;
+  const status = await getUsageStatus(account.id);
+  if (!status.allowed) throw new Error('USAGE_LIMIT');
+}
+
+function fail(reply: FastifyReply, error: unknown): void {
+  const message = error instanceof Error ? error.message : 'Interner Fehler';
+  const code = errorCodes[message] ? message : 'BAD_REQUEST';
+  void reply.code(errorCodes[message] ?? 400).send({ error: message, code });
+}
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false });
+  await app.register(cookie);
+  await app.register(cors, {
+    origin: config.corsOrigins,
+    credentials: true,
+  });
+  await app.register(websocket);
+
+  app.get('/api/health', async () => ({ ok: true, app: 'BuddyBase' }));
+
+  app.post('/api/auth/register-adult', async (request, reply) => {
+    try {
+      const input = registerAdultSchema.parse(request.body);
+      const account = await registerAdult(input);
+      await createSession(reply, account.id);
+      void trySendMail({
+        to: account.email ?? input.email,
+        subject: 'Willkommen bei BuddyBase',
+        text: `Hallo ${account.displayName},\n\ndein BuddyBase-Elternkonto wurde erstellt. Du kannst jetzt Kinderprofile anlegen und Freundschaftsanfragen verwalten.\n\nWichtig: Erst nach Kind-Bestätigung und der Freigabe durch beide Eltern wird ein Kinder-DM/Voice-Raum aktiv.\n\nBuddyBase`,
+      });
+      await reply.code(201).send({ account: publicAccount(account) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/login', async (request, reply) => {
+    try {
+      const input = loginSchema.parse(request.body);
+      const identifier = input.kind === 'adult' ? input.email : input.username;
+      const secret = input.kind === 'adult' ? input.password : input.pin;
+      if (!identifier || !secret) throw new Error('MISSING_CREDENTIALS');
+      const account = await login(input.kind, identifier, secret);
+      if (!account) {
+        await reply.code(401).send({ error: 'Anmeldung fehlgeschlagen.', code: 'INVALID_CREDENTIALS' });
+        return;
+      }
+      await createSession(reply, account.id);
+      await reply.send({ account: publicAccount(account) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/logout', { preHandler: requireAccount }, async (request, reply) => {
+    await destroySession(request, reply);
+    await reply.send({ ok: true });
+  });
+
+  app.get('/api/auth/me', async (request, reply) => {
+    const account = await accountFromRequest(request);
+    if (!account) {
+      await reply.code(401).send({ error: 'Nicht angemeldet.', code: 'UNAUTHENTICATED' });
+      return;
+    }
+    const usage = account.accountType === 'child' ? await getUsageStatus(account.id) : null;
+    await reply.send({ account: publicAccount(account), usage, rules: account.accountType === 'child' ? await getRules(account.id) : null });
+  });
+
+  /* ------------------------------- Eltern ------------------------------- */
+  app.get('/api/parent/overview', { preHandler: requireAdult }, async (request, reply) => {
+    const parent = currentAccount(request);
+    const children = await db.select().from(accounts).where(eq(accounts.parentAccountId, parent.id));
+    const childViews = [];
+    for (const child of children) {
+      const usage = await getUsageStatus(child.id);
+      const friendships = await listFriendships(child);
+      childViews.push({
+        ...publicAccount(child),
+        rules: await getRules(child.id),
+        usedSeconds: usage.usedSeconds,
+        online: (await cache.exists(presenceKey(child.id))) > 0,
+        friendCount: friendships.filter((friendship) => friendship.status === 'approved').length,
+      });
+    }
+    await reply.send({
+      parent: publicAccount(parent),
+      children: childViews,
+      friendships: await listFriendships(parent),
+      rooms: await listRooms(parent),
+    });
+  });
+
+  app.post('/api/parent/children', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const input = createChildSchema.parse(request.body);
+      const child = await createChild(currentAccount(request), input);
+      await reply.code(201).send({ child: publicAccount(child) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.put('/api/parent/children/:id/screen-time', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const input = screenTimeSchema.parse(request.body);
+      await reply.send({ rules: await setRules(child.id, input), usage: await getUsageStatus(child.id) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/parent/friendships/:id/approve', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const { id: friendshipId } = request.params as { id: string };
+      const friendship = await getFriendship(friendshipId);
+      if (!friendship) throw new Error('ROOM_NOT_FOUND');
+      const updated = await parentDecision(friendship, currentAccount(request), true);
+      await reply.send({ status: updated.status });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/parent/friendships/:id/reject', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const { id: friendshipId } = request.params as { id: string };
+      const friendship = await getFriendship(friendshipId);
+      if (!friendship) throw new Error('ROOM_NOT_FOUND');
+      const updated = await parentDecision(friendship, currentAccount(request), false);
+      await reply.send({ status: updated.status });
+    } catch (error) { fail(reply, error); }
+  });
+
+  /* ---------------------------- Freundschaften --------------------------- */
+  app.post('/api/friends/request', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const input = friendRequestSchema.parse(request.body);
+      const friendship = await requestFriendship(currentAccount(request), input.username);
+      void notifyParents(
+        friendship.addresseeId,
+        'BuddyBase: Freundschaftsanfrage',
+        `Für ${input.username} wartet eine Freundschaftsanfrage. Sie ist erst aktiv, wenn das Kind zustimmt und beide Eltern freigeben.`,
+      );
+      await reply.code(201).send({ friendshipId: friendship.id, status: friendship.status });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/friends/:id/child-approve', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: friendshipId } = request.params as { id: string };
+      const friendship = await getFriendship(friendshipId);
+      if (!friendship) throw new Error('ROOM_NOT_FOUND');
+      const updated = await childApprove(friendship, currentAccount(request));
+      await reply.send({ status: updated.status });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/friends', { preHandler: requireAccount }, async (request, reply) => {
+    await reply.send({ friendships: await listFriendships(currentAccount(request)) });
+  });
+
+  /* -------------------------------- Räume -------------------------------- */
+  app.get('/api/rooms', { preHandler: requireAccount }, async (request, reply) => {
+    await reply.send({ rooms: await listRooms(currentAccount(request)) });
+  });
+
+  app.post('/api/rooms', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const input = createRoomSchema.parse(request.body);
+      await reply.code(201).send({ room: await createRoom(currentAccount(request), input) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/rooms/:id/join', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: roomId } = request.params as { id: string };
+      await assertUsageAllowed(currentAccount(request));
+      await reply.send({ room: await joinRoom(currentAccount(request), roomId) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/rooms/:id/messages', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: roomId } = request.params as { id: string };
+      const query = listMessagesQuerySchema.parse(request.query);
+      await assertUsageAllowed(currentAccount(request));
+      await ensureCanUseRoom(currentAccount(request), roomId);
+      await reply.send({ messages: await listMessages(roomId, query.limit, query.before) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/rooms/:id/messages', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: roomId } = request.params as { id: string };
+      const input = sendMessageSchema.parse(request.body);
+      const account = currentAccount(request);
+      await assertUsageAllowed(account);
+      const message = await addMessage(account, roomId, input.body);
+      await reply.code(201).send({ message });
+    } catch (error) { fail(reply, error); }
+  });
+
+  /* -------------------------------- Voice --------------------------------- */
+  app.get('/api/voice/config', async (_request, reply) => {
+    await reply.send({ enabled: livekitConfigured(), url: livekitConfigured() ? config.livekit.url : null });
+  });
+
+  app.post('/api/voice/token', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const body = request.body as {
+        roomId?: string;
+        pushToTalk?: boolean;
+        vad?: boolean;
+        noiseSuppression?: boolean;
+      };
+      if (!body?.roomId) throw new Error('ROOM_NOT_FOUND');
+      const account = currentAccount(request);
+      const room = await getRoom(body.roomId);
+      if (!room || room.type !== 'voice') throw new Error('ROOM_NOT_FOUND');
+      await ensureCanUseRoom(account, room.id);
+      if (account.accountType === 'child') {
+        const usage = await getUsageStatus(account.id);
+        if (!usage.allowed) throw new Error('VOICE_LIMIT');
+      }
+      const result = await createVoiceToken(account, room.id, {
+        pushToTalk: Boolean(body.pushToTalk),
+        vad: Boolean(body.vad),
+        noiseSuppression: body.noiseSuppression !== false,
+      });
+      const waiting = await joinWaiting(room.id, account.id);
+      voiceSessions.set(account.id, room.id);
+      emitVoiceWaiting(room.id, waiting.count);
+      await reply.send({ ...result, waiting: waiting.waiting, count: waiting.count });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.delete('/api/voice/token', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { roomId } = (request.query ?? {}) as { roomId?: string };
+      if (!roomId) throw new Error('ROOM_NOT_FOUND');
+      const account = currentAccount(request);
+      voiceSessions.delete(account.id);
+      const waiting = await leaveWaiting(roomId, account.id);
+      emitVoiceWaiting(roomId, waiting.count);
+      await reply.send({ waiting: waiting.waiting, count: waiting.count });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/voice/waiting/:roomId', { preHandler: requireAccount }, async (request, reply) => {
+    const { roomId } = request.params as { roomId: string };
+    await reply.send({ count: await waitingCount(roomId) });
+  });
+
+  /* ------------------------------- WebSocket ------------------------------ */
+  const sockets = new Map<string, { socket: import('ws').WebSocket; accountId: string; accountType: 'adult' | 'child' }>();
+  const voiceSessions = new Map<string, string>();
+  const warningSent = new Set<string>();
+
+  app.get('/ws', { websocket: true }, (socket, request) => {
+    void (async () => {
+      const account = await accountFromRequest(request as FastifyRequest);
+      if (!account) {
+        socket.close(4401, 'Nicht angemeldet.');
+        return;
+      }
+      const connectionId = `${account.id}:${Math.random().toString(36).slice(2)}`;
+      sockets.set(connectionId, { socket, accountId: account.id, accountType: account.accountType });
+      await startSession(connectionId, account.id);
+      await cache.set(presenceKey(account.id), '1', 'EX', 90);
+      await broadcastPresence(account.id, true);
+
+      const heartbeat = setInterval(() => void tickSession(connectionId), 15_000);
+
+      socket.on('message', (raw) => {
+        try {
+          const message = JSON.parse(raw.toString()) as { type?: string; roomId?: string };
+          if (message.type === 'ping') void tickSession(connectionId);
+          if (message.type === 'join' && message.roomId) {
+            void joinRoom(account, message.roomId!);
+          }
+        } catch { /* ungültige Nachrichten ignorieren */ }
+      });
+
+      socket.on('close', () => {
+        clearInterval(heartbeat);
+        sockets.delete(connectionId);
+        void endSession(connectionId).then(() => broadcastPresence(account.id, false));
+      });
+    })();
+  });
+
+  async function broadcastPresence(accountId: string, online: boolean): Promise<void> {
+    const payload = JSON.stringify({ type: WS_EVENTS.presenceUpdate, accountId, online });
+    for (const { socket } of sockets.values()) if (socket.readyState === 1) socket.send(payload);
+  }
+
+  events.on('presence:update', ({ accountId, online }) => void broadcastPresence(accountId, online));
+
+  events.on('message:new', ({ roomId, message }) => {
+    void roomMemberIds(roomId).then((ids) => {
+      const payload = JSON.stringify({ type: WS_EVENTS.messageNew, roomId, message });
+      for (const { socket, accountId } of sockets.values()) {
+        if (ids.includes(accountId) && socket.readyState === 1) socket.send(payload);
+      }
+    });
+  });
+
+  events.on('voice:waiting', ({ roomId, count }) => {
+    void roomMemberIds(roomId).then((ids) => {
+      const payload = JSON.stringify({ type: 'voice:waiting', roomId, count, waiting: count < 2 });
+      for (const { socket, accountId } of sockets.values()) {
+        if (ids.includes(accountId) && socket.readyState === 1) socket.send(payload);
+      }
+    });
+  });
+
+  const enforcementTimer = setInterval(() => {
+    const active: EnforcedSession[] = [...sockets.entries()].map(([connectionId, session]) => ({
+      connectionId,
+      accountId: session.accountId,
+      accountType: session.accountType,
+      send: (payload) => {
+        if (session.socket.readyState === 1) session.socket.send(JSON.stringify(payload));
+      },
+      close: (code, reason) => session.socket.close(code, reason),
+    }));
+    void enforceLimits(active, {
+      getStatus: (accountId) => getUsageStatus(accountId),
+      endSession,
+      removeVoice: removeVoiceParticipant,
+      voiceRoomOf: (accountId) => voiceSessions.get(accountId),
+      onEnded: (accountId) => {
+        const roomId = voiceSessions.get(accountId);
+        voiceSessions.delete(accountId);
+        if (roomId) void leaveWaiting(roomId, accountId).then((result) => emitVoiceWaiting(roomId, result.count));
+      },
+      warningSent,
+    });
+  }, config.enforcementIntervalMs);
+  enforcementTimer.unref();
+  app.addHook('onClose', async () => clearInterval(enforcementTimer));
+
+  return app;
+}

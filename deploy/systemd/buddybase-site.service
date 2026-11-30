@@ -1,0 +1,15 @@
+[Unit]
+Description=BuddyBase public webpage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/buddybase
+ExecStart=/usr/bin/corepack pnpm --filter @kidsplace/www preview --host 0.0.0.0 --port 5175
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

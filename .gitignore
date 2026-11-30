@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+.env
+*.log
+playwright-report/
+test-results/
+latest.json
+*.key
+*.pem
+.tauri/
+data/
+apps/client/src-tauri/gen/

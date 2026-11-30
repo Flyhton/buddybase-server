@@ -1,0 +1,137 @@
+import { eq } from 'drizzle-orm';
+import type { TimeWindow, UsageStatus } from '@kidsplace/shared';
+import { cache, liveKey, usageKey } from './cache.js';
+import { db } from './db/client.js';
+import { screenTimeRules } from './db/schema.js';
+import { now } from './crypto.js';
+
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+export interface Rules {
+  dailyMinutes: number;
+  windows: TimeWindow[];
+  timezone: string;
+}
+
+export async function getRules(accountId: string): Promise<Rules> {
+  const rows = await db.select().from(screenTimeRules).where(eq(screenTimeRules.accountId, accountId));
+  if (!rows.length) return { dailyMinutes: 120, windows: [], timezone: 'Europe/Berlin' };
+  return {
+    dailyMinutes: rows[0]!.dailyMinutes,
+    windows: rows[0]!.windows,
+    timezone: rows[0]!.timezone,
+  };
+}
+
+export async function setRules(accountId: string, input: { dailyMinutes: number; windows: TimeWindow[]; timezone?: string }): Promise<Rules> {
+  const current = await getRules(accountId);
+  const timezone = input.timezone ?? current.timezone;
+  await db.insert(screenTimeRules).values({
+    accountId,
+    dailyMinutes: input.dailyMinutes,
+    windows: input.windows,
+    timezone,
+  }).onConflictDoUpdate({
+    target: screenTimeRules.accountId,
+    set: { dailyMinutes: input.dailyMinutes, windows: input.windows, timezone },
+  });
+  return getRules(accountId);
+}
+
+function localParts(timestamp: number, timezone: string) {
+  let tz = timezone;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(timestamp);
+  } catch {
+    tz = 'Europe/Berlin';
+  }
+  const parts: Record<string, string> = {};
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short',
+  });
+  for (const part of formatter.formatToParts(timestamp)) parts[part.type] = part.value;
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    weekday: Math.max(0, WEEKDAYS.indexOf(parts.weekday.toLowerCase())),
+  };
+}
+
+function localDayKey(timestamp: number, timezone: string): string {
+  const p = localParts(timestamp, timezone);
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+}
+
+function toMinutes(value: string): number {
+  const [h, m] = value.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+export async function startSession(connectionId: string, accountId: string): Promise<void> {
+  await cache.set(liveKey(connectionId), JSON.stringify({ accountId, lastTick: now() }));
+  await cache.sadd(`liveidx:${accountId}`, connectionId);
+}
+
+export async function tickSession(connectionId: string): Promise<void> {
+  const raw = await cache.get(liveKey(connectionId));
+  if (!raw) return;
+  const live = JSON.parse(raw) as { accountId: string; lastTick: number };
+  const timestamp = now();
+  const delta = Math.max(0, Math.floor((timestamp - live.lastTick) / 1000));
+  if (delta > 0) {
+    const rules = await getRules(live.accountId);
+    await cache.incrby(usageKey(live.accountId, localDayKey(timestamp, rules.timezone)), delta);
+    await cache.set(liveKey(connectionId), JSON.stringify({ ...live, lastTick: timestamp }));
+  }
+}
+
+export async function endSession(connectionId: string): Promise<void> {
+  const raw = await cache.get(liveKey(connectionId));
+  if (!raw) return;
+  const live = JSON.parse(raw) as { accountId: string };
+  await tickSession(connectionId);
+  await cache.del(liveKey(connectionId));
+  await cache.srem(`liveidx:${live.accountId}`, connectionId);
+}
+
+export async function getUsedSeconds(accountId: string, timestamp = now()): Promise<number> {
+  const rules = await getRules(accountId);
+  const key = usageKey(accountId, localDayKey(timestamp, rules.timezone));
+  const stored = Number((await cache.get(key)) ?? 0);
+  const connections = await cache.smembers(`liveidx:${accountId}`);
+  let liveSeconds = 0;
+  for (const connectionId of connections) {
+    const raw = await cache.get(liveKey(connectionId));
+    if (raw) liveSeconds += Math.max(0, Math.floor((timestamp - (JSON.parse(raw) as { lastTick: number }).lastTick) / 1000));
+  }
+  return stored + liveSeconds;
+}
+
+export async function getUsageStatus(accountId: string, timestamp = now()): Promise<UsageStatus> {
+  const rules = await getRules(accountId);
+  const usedSeconds = await getUsedSeconds(accountId, timestamp);
+  const local = localParts(timestamp, rules.timezone);
+  const minute = local.hour * 60 + local.minute;
+
+  let reason: UsageStatus['reason'] = 'ok';
+  if (usedSeconds >= rules.dailyMinutes * 60) reason = 'limit';
+  if (reason === 'ok' && rules.windows.length) {
+    const inside = rules.windows.some((window) => {
+      if (!window.days.includes(local.weekday)) return false;
+      const start = toMinutes(window.start);
+      const end = toMinutes(window.end);
+      return end < start ? minute >= start || minute < end : minute >= start && minute < end;
+    });
+    if (!inside) reason = 'window';
+  }
+  return {
+    allowed: reason === 'ok',
+    usedSeconds,
+    limitSeconds: rules.dailyMinutes * 60,
+    reason,
+  };
+}

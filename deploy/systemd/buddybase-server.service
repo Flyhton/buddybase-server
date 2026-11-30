@@ -1,0 +1,16 @@
+[Unit]
+Description=BuddyBase backend (Fastify + WebSockets)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/buddybase
+EnvironmentFile=/opt/buddybase/.env
+ExecStart=/usr/bin/corepack pnpm --filter @kidsplace/server start
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

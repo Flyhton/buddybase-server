@@ -1,0 +1,21 @@
+{
+  "name": "buddybase-server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "dev": "corepack pnpm dev:server",
+    "dev:server": "corepack pnpm --filter @kidsplace/server dev",
+    "dev:web": "corepack pnpm --filter @kidsplace/web dev",
+    "build": "corepack pnpm -r build",
+    "test": "corepack pnpm --filter @kidsplace/server test && corepack pnpm --filter @kidsplace/web build",
+    "test:live": "corepack pnpm --filter @kidsplace/server test:live",
+    "db:generate": "corepack pnpm --filter @kidsplace/server db:generate",
+    "db:migrate": "corepack pnpm --filter @kidsplace/server db:migrate",
+    "mail:test": "corepack pnpm --filter @kidsplace/server mail:test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

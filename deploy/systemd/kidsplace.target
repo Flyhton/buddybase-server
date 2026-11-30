@@ -1,0 +1,7 @@
+[Unit]
+Description=KidsPlace application services
+Wants=kidsplace-server.service kidsplace-web.service kidsplace-client.service
+After=docker.service
+
+[Install]
+WantedBy=multi-user.target

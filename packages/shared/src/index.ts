@@ -1,0 +1,140 @@
+import { z } from 'zod';
+
+export const ACCOUNT_TYPES = ['adult', 'child'] as const;
+export const FRIENDSHIP_STATUSES = ['pending_child', 'pending_parents', 'approved', 'rejected'] as const;
+
+export const accountTypeSchema = z.enum(ACCOUNT_TYPES);
+export const friendshipStatusSchema = z.enum(FRIENDSHIP_STATUSES);
+
+export const registerAdultSchema = z.object({
+  email: z.email().max(200),
+  password: z.string().min(8).max(128),
+  displayName: z.string().trim().min(2).max(60),
+});
+
+export const loginSchema = z.object({
+  kind: z.enum(['adult', 'child']),
+  email: z.email().max(200).optional(),
+  username: z.string().trim().min(2).max(40).optional(),
+  password: z.string().min(1).max(128).optional(),
+  pin: z.string().regex(/^\d{4,10}$/).optional(),
+});
+
+export const createChildSchema = z.object({
+  displayName: z.string().trim().min(2).max(40),
+  username: z.string().trim().min(2).max(40).regex(/^[a-zA-Z0-9._-]+$/),
+  pin: z.string().regex(/^\d{4,10}$/),
+  timezone: z.string().min(1).max(64).default('Europe/Berlin'),
+});
+
+export const friendRequestSchema = z.object({
+  username: z.string().trim().min(2).max(40),
+});
+
+export const timeWindowSchema = z.object({
+  days: z.array(z.number().int().min(0).max(6)),
+  start: z.string().regex(/^\d{2}:\d{2}$/),
+  end: z.string().regex(/^\d{2}:\d{2}$/),
+});
+
+export const screenTimeSchema = z.object({
+  dailyMinutes: z.number().int().min(1).max(1440),
+  windows: z.array(timeWindowSchema).max(20),
+  timezone: z.string().min(1).max(64).optional(),
+});
+
+export const createRoomSchema = z.object({
+  name: z.string().trim().min(2).max(60),
+  type: z.enum(['text', 'voice']).default('text'),
+});
+
+export const sendMessageSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
+});
+
+export const listMessagesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(80),
+  before: z.coerce.number().int().positive().optional(),
+});
+
+export type AccountType = z.infer<typeof accountTypeSchema>;
+export type FriendshipStatus = z.infer<typeof friendshipStatusSchema>;
+export type RegisterAdultInput = z.infer<typeof registerAdultSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;
+export type CreateChildInput = z.infer<typeof createChildSchema>;
+export type ScreenTimeInput = z.infer<typeof screenTimeSchema>;
+export type TimeWindow = z.infer<typeof timeWindowSchema>;
+export type CreateRoomInput = z.infer<typeof createRoomSchema>;
+
+export interface PublicAccount {
+  id: string;
+  accountType: AccountType;
+  displayName: string;
+  username: string;
+  parentAccountId: string | null;
+  createdAt: number;
+}
+
+export interface ScreenTimeRules {
+  dailyMinutes: number;
+  windows: TimeWindow[];
+  timezone: string;
+}
+
+export interface ChildProfile extends PublicAccount {
+  rules: ScreenTimeRules;
+  usedSeconds: number;
+  online: boolean;
+  friendCount: number;
+}
+
+export interface FriendshipView {
+  id: string;
+  requesterId: string;
+  peer: PublicAccount;
+  status: FriendshipStatus;
+  childApproved: boolean;
+  parentApproved: boolean;
+  roomId: string | null;
+  createdAt: number;
+}
+
+export interface RoomView {
+  id: string;
+  name: string;
+  type: 'text' | 'voice' | 'dm';
+  createdBy: string;
+  createdAt: number;
+  memberCount: number;
+}
+
+export interface MessageView {
+  id: string;
+  roomId: string;
+  authorId: string;
+  body: string;
+  createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+}
+
+export interface UsageStatus {
+  allowed: boolean;
+  usedSeconds: number;
+  limitSeconds: number;
+  reason: 'ok' | 'limit' | 'window';
+}
+
+export interface ServerEvents {
+  'message:new': { roomId: string; message: MessageView };
+  'presence:update': { accountId: string; online: boolean };
+  'friendship:update': { friendshipId: string; status: FriendshipStatus };
+  'usage:warning': { remainingSeconds: number };
+}
+
+export const WS_EVENTS = {
+  messageNew: 'message:new',
+  presenceUpdate: 'presence:update',
+  friendshipUpdate: 'friendship:update',
+  usageWarning: 'usage:warning',
+} as const;
