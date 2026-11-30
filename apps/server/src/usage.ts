@@ -71,8 +71,10 @@ function toMinutes(value: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
+const MAX_DELTA_SECONDS = 60;
+
 export async function startSession(connectionId: string, accountId: string): Promise<void> {
-  await cache.set(liveKey(connectionId), JSON.stringify({ accountId, lastTick: now() }));
+  await cache.set(liveKey(connectionId), JSON.stringify({ accountId, lastTick: now() }), 'EX', 300);
   await cache.sadd(`liveidx:${accountId}`, connectionId);
 }
 
@@ -81,12 +83,12 @@ export async function tickSession(connectionId: string): Promise<void> {
   if (!raw) return;
   const live = JSON.parse(raw) as { accountId: string; lastTick: number };
   const timestamp = now();
-  const delta = Math.max(0, Math.floor((timestamp - live.lastTick) / 1000));
+  const delta = Math.min(MAX_DELTA_SECONDS, Math.max(0, Math.floor((timestamp - live.lastTick) / 1000)));
   if (delta > 0) {
     const rules = await getRules(live.accountId);
     await cache.incrby(usageKey(live.accountId, localDayKey(timestamp, rules.timezone)), delta);
-    await cache.set(liveKey(connectionId), JSON.stringify({ ...live, lastTick: timestamp }));
   }
+  await cache.set(liveKey(connectionId), JSON.stringify({ ...live, lastTick: timestamp }), 'EX', 300);
 }
 
 export async function endSession(connectionId: string): Promise<void> {
@@ -106,7 +108,11 @@ export async function getUsedSeconds(accountId: string, timestamp = now()): Prom
   let liveSeconds = 0;
   for (const connectionId of connections) {
     const raw = await cache.get(liveKey(connectionId));
-    if (raw) liveSeconds += Math.max(0, Math.floor((timestamp - (JSON.parse(raw) as { lastTick: number }).lastTick) / 1000));
+    if (!raw) {
+      await cache.srem(`liveidx:${accountId}`, connectionId);
+      continue;
+    }
+    liveSeconds += Math.min(MAX_DELTA_SECONDS, Math.max(0, Math.floor((timestamp - (JSON.parse(raw) as { lastTick: number }).lastTick) / 1000)));
   }
   return stored + liveSeconds;
 }
