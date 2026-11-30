@@ -17,6 +17,9 @@ export const post = <T = any>(path: string, body?: unknown) =>
 export const put = <T = any>(path: string, body: unknown) =>
   api<T>(path, { method: 'PUT', body: JSON.stringify(body) });
 
+export const patch = <T = any>(path: string, body: unknown) =>
+  api<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
+
 export function formatSeconds(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   const h = Math.floor(minutes / 60);

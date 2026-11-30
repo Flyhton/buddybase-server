@@ -2,8 +2,8 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
-import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS } from '@kidsplace/shared';
-import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, type AccountRow } from './auth.js';
+import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema } from '@kidsplace/shared';
+import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, updateAvatar, type AccountRow } from './auth.js';
 import { config } from './config.js';
 import { cache, presenceKey } from './cache.js';
 import { childApprove, getFriendship, listFriendships, parentDecision, requestFriendship } from './friendships.js';
@@ -95,6 +95,14 @@ export async function buildApp(): Promise<FastifyInstance> {
     await reply.send({ account: publicAccount(account), usage, rules: account.accountType === 'child' ? await getRules(account.id) : null });
   });
 
+  app.patch('/api/me/avatar', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const avatar = avatarSchema.parse((request.body as { avatar?: unknown } | undefined)?.avatar);
+      const account = await updateAvatar(currentAccount(request), avatar);
+      await reply.send({ account: publicAccount(account) });
+    } catch (error) { fail(reply, error); }
+  });
+
   /* ------------------------------- Eltern ------------------------------- */
   app.get('/api/parent/overview', { preHandler: requireAdult }, async (request, reply) => {
     const parent = currentAccount(request);
@@ -124,6 +132,18 @@ export async function buildApp(): Promise<FastifyInstance> {
       const input = createChildSchema.parse(request.body);
       const child = await createChild(currentAccount(request), input);
       await reply.code(201).send({ child: publicAccount(child) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.patch('/api/parent/children/:id/avatar', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const avatar = avatarSchema.parse((request.body as { avatar?: unknown } | undefined)?.avatar);
+      const updated = await updateAvatar(child, avatar);
+      await reply.send({ child: publicAccount(updated) });
     } catch (error) { fail(reply, error); }
   });
 

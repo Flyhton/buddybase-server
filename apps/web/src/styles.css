@@ -91,3 +91,10 @@ h3 { font-size: 14px; }
 .days { display: flex; gap: 3px; }
 .day { width: 30px; height: 30px; padding: 0; background: var(--kp-light-border); color: var(--kp-light-text-primary); font-size: 11px; box-shadow: none; }
 .day.active { background: var(--kp-teal-500); color: #062C28; }
+
+.avatar-emoji { font-size: 24px; line-height: 1; background: rgba(0,180,162,.12); }
+.avatar-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.avatar-option { width: 44px; height: 44px; border-radius: 12px; border: 2px solid var(--border, #E2E8F0); background: var(--surface, #fff); font-size: 24px; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.avatar-option.active, .avatar-option:hover { border-color: #00B4A2; background: rgba(0,180,162,.12); }
+.setup-guide { margin-bottom: 16px; border: 2px solid rgba(0,180,162,.25); }
+.setup-steps { margin: 12px 0; padding-left: 20px; display: grid; gap: 8px; }

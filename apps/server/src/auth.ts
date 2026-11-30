@@ -18,6 +18,7 @@ export function publicAccount(account: AccountRow): PublicAccount {
     displayName: account.displayName,
     username: account.username,
     parentAccountId: account.parentAccountId,
+    avatar: account.avatar,
     createdAt: account.createdAt,
   };
 }
@@ -35,6 +36,7 @@ export async function registerAdult(input: { email: string; password: string; di
     passwordHash: hashSecret(input.password),
     pinHash: null,
     parentAccountId: null,
+    avatar: '🦊',
     timezone: 'Europe/Berlin',
     createdAt: now(),
   };
@@ -42,7 +44,7 @@ export async function registerAdult(input: { email: string; password: string; di
   return account;
 }
 
-export async function createChild(parent: AccountRow, input: { displayName: string; username: string; pin: string; timezone: string }): Promise<AccountRow> {
+export async function createChild(parent: AccountRow, input: { displayName: string; username: string; pin: string; timezone: string; avatar: string }): Promise<AccountRow> {
   const username = normalizeUsername(input.username);
   const existing = await db.select().from(accounts).where(eq(accounts.username, username));
   if (existing.length) throw new Error('USERNAME_TAKEN');
@@ -56,6 +58,7 @@ export async function createChild(parent: AccountRow, input: { displayName: stri
     passwordHash: null,
     pinHash: hashSecret(input.pin),
     parentAccountId: parent.id,
+    avatar: input.avatar,
     timezone: input.timezone,
     createdAt: now(),
   };
@@ -70,6 +73,14 @@ export async function createChild(parent: AccountRow, input: { displayName: stri
     await tx.insert(auditLog).values(auditSafe(parent.id, 'child_created', child.id));
   });
   return child;
+}
+
+export async function updateAvatar(account: AccountRow, avatar: string): Promise<AccountRow> {
+  const updated = await db.update(accounts)
+    .set({ avatar })
+    .where(eq(accounts.id, account.id))
+    .returning();
+  return updated[0]!;
 }
 
 // Hilfsfunktion: Audit-Eintrag als Values-Objekt.

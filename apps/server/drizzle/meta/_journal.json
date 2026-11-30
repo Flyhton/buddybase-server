@@ -8,6 +8,13 @@
       "when": 1796022651565,
       "tag": "0000_petite_doctor_strange",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796022651566,
+      "tag": "0001_avatar",
+      "breakpoints": true
     }
   ]
 }

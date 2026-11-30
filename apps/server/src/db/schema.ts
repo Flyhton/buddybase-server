@@ -19,6 +19,7 @@ export const accounts = pgTable('accounts', {
   passwordHash: text('password_hash'),
   pinHash: text('pin_hash'),
   parentAccountId: text('parent_account_id'),
+  avatar: text('avatar').notNull().default('🦊'),
   timezone: text('timezone').notNull().default('Europe/Berlin'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 });

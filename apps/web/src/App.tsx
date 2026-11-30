@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow } from '@kidsplace/shared';
-import { api, formatSeconds, post, put } from './api';
+import { api, formatSeconds, post, put, patch } from './api';
+import { AVATARS } from '@kidsplace/shared';
 import { Landing } from './Landing';
 
 interface Overview {
@@ -22,7 +23,7 @@ export function App() {
   const [showLanding, setShowLanding] = useState(true);
   const [familyName, setFamilyName] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [newChild, setNewChild] = useState({ displayName: '', username: '', pin: '' });
+  const [newChild, setNewChild] = useState({ displayName: '', username: '', pin: '', avatar: '🦊' });
   const [newRoom, setNewRoom] = useState('');
   const [newRoomType, setNewRoomType] = useState<'text' | 'voice'>('text');
   const [busy, setBusy] = useState(false);
@@ -112,6 +113,19 @@ export function App() {
 
       {error && <div className="alert">{error}</div>}
 
+      {overview && overview.children.length === 0 && (
+        <section className="card setup-guide">
+          <h2>Willkommen bei BuddyBase! So startest du</h2>
+          <ol className="setup-steps">
+            <li><strong>Kind anlegen:</strong> Erstelle unten ein Kinderprofil mit Name, Benutzername, PIN und Avatar.</li>
+            <li><strong>Zeitlimits setzen:</strong> Lege tägliche Minuten und erlaubte Zeitfenster fest.</li>
+            <li><strong>Kind meldet sich an:</strong> Im Kids-Client mit Benutzername + PIN. Dort kann es seinen Avatar wählen.</li>
+            <li><strong>Freunde sicher hinzufügen:</strong> Anfrage stellen → Kind bestätigt → beide Eltern geben frei. Erst dann Chat &amp; Voice.</li>
+          </ol>
+          <p className="muted">Du siehst hier keine Chat-Inhalte deiner Kinder. Du steuerst nur Regeln und Freigaben.</p>
+        </section>
+      )}
+
       <div className="grid">
         <section className="card">
           <h2>Kinderprofile</h2>
@@ -121,12 +135,19 @@ export function App() {
           <form className="stack" onSubmit={(event: FormEvent) => {
             event.preventDefault();
             void run(() => post('/parent/children', newChild));
-            setNewChild({ displayName: '', username: '', pin: '' });
+            setNewChild({ displayName: '', username: '', pin: '', avatar: '🦊' });
           }}>
             <h3>Kind hinzufügen</h3>
             <label>Name<input value={newChild.displayName} onChange={(e) => setNewChild({ ...newChild, displayName: e.target.value })} required /></label>
             <label>Benutzername<input value={newChild.username} onChange={(e) => setNewChild({ ...newChild, username: e.target.value })} required /></label>
             <label>PIN<input value={newChild.pin} onChange={(e) => setNewChild({ ...newChild, pin: e.target.value })} required pattern="\d{4,10}" /></label>
+            <label>Avatar
+              <div className="avatar-picker" role="radiogroup" aria-label="Avatar auswählen">
+                {AVATARS.map((a) => (
+                  <button key={a} type="button" className={newChild.avatar === a ? 'avatar-option active' : 'avatar-option'} onClick={() => setNewChild({ ...newChild, avatar: a })} aria-label={`Avatar ${a}`}>{a}</button>
+                ))}
+              </div>
+            </label>
             <button type="submit" disabled={busy}>Kind anlegen</button>
           </form>
         </section>
@@ -186,15 +207,22 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
   return (
     <div className="child-card">
       <div className="child-head">
-        <div className="avatar">{child.displayName.slice(0, 1)}</div>
+        <div className="avatar avatar-emoji">{child.avatar || child.displayName.slice(0, 1)}</div>
         <div>
           <strong>{child.displayName}</strong>
           <div className="muted">@{child.username} · {child.online ? 'online' : 'offline'} · {formatSeconds(child.usedSeconds)} heute</div>
         </div>
-        <button onClick={() => setOpen(!open)}>{open ? 'Schließen' : 'Zeitlimits'}</button>
+        <button onClick={() => setOpen(!open)}>{open ? 'Schließen' : 'Verwalten'}</button>
       </div>
       {open && (
         <div className="stack">
+          <label>Avatar
+            <div className="avatar-picker" role="radiogroup" aria-label="Avatar auswählen">
+              {AVATARS.map((a) => (
+                <button key={a} type="button" className={(child.avatar || '🦊') === a ? 'avatar-option active' : 'avatar-option'} onClick={() => void run(() => patch(`/parent/children/${child.id}/avatar`, { avatar: a }))} aria-label={`Avatar ${a}`}>{a}</button>
+              ))}
+            </div>
+          </label>
           <label>Minuten pro Tag<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
           {windows.map((window, index) => (
             <div className="window" key={index}>

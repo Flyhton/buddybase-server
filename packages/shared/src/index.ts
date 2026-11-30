@@ -20,11 +20,15 @@ export const loginSchema = z.object({
   pin: z.string().regex(/^\d{4,10}$/).optional(),
 });
 
+export const AVATARS = ['🦊', '🐼', '🐯', '🐰', '🐸', '🐧', '🦁', '🐨', '🐥', '🐳', '🦖', '🚀', '⭐', '🌈', '🍀', '🎮'] as const;
+export const avatarSchema = z.enum(AVATARS).default('🦊');
+
 export const createChildSchema = z.object({
   displayName: z.string().trim().min(2).max(40),
   username: z.string().trim().min(2).max(40).regex(/^[a-zA-Z0-9._-]+$/),
   pin: z.string().regex(/^\d{4,10}$/),
   timezone: z.string().min(1).max(64).default('Europe/Berlin'),
+  avatar: avatarSchema,
 });
 
 export const friendRequestSchema = z.object({
@@ -72,6 +76,7 @@ export interface PublicAccount {
   displayName: string;
   username: string;
   parentAccountId: string | null;
+  avatar: string;
   createdAt: number;
 }
 
