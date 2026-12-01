@@ -76,6 +76,23 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get('/api/health', async () => ({ ok: true, app: 'BuddyBase' }));
 
+  // Öffentliche Anmeldung für den Companion-Beta-Test (Download-Seite).
+  // Speichert nur die E-Mail-Adresse (Redis-Set) – keine weiteren Daten.
+  app.post('/api/public/beta-signup', async (request, reply) => {
+    const body = request.body as { email?: unknown; source?: unknown } | null;
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (email.length < 5 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return reply.code(400).send({ error: 'INVALID_EMAIL', code: 'INVALID_EMAIL' });
+    }
+    const rateKey = `beta:rl:${request.ip || 'unknown'}`;
+    const attempts = await cache.incr(rateKey);
+    if (attempts === 1) await cache.expire(rateKey, 3600);
+    if (attempts > 60) return reply.code(429).send({ error: 'RATE_LIMITED', code: 'RATE_LIMITED' });
+    await cache.sadd('beta:companion:emails', email);
+    await cache.hset('beta:companion:signups', email, new Date().toISOString());
+    return reply.code(201).send({ ok: true });
+  });
+
   app.post('/api/auth/register-adult', async (request, reply) => {
     try {
       const input = registerAdultSchema.parse(request.body);

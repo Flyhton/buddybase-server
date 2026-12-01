@@ -170,3 +170,15 @@ describe('Etappe 1: Fundament, Auth, Freundschaften, Chat', () => {
     expect(rows.some((row) => row.status === 'approved')).toBe(true);
   });
 });
+
+describe('?ffentlich: Companion-Beta-Anmeldung', () => {
+  it('nimmt eine g?ltige E-Mail an und weist ung?ltige ab', async () => {
+    const ok = await call('POST', '/api/public/beta-signup', { email: 'Familie.Test@Example.de', source: 'download-page' });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().ok).toBe(true);
+
+    const invalid = await call('POST', '/api/public/beta-signup', { email: 'keine-mail' });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().code).toBe('INVALID_EMAIL');
+  });
+});
