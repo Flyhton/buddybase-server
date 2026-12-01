@@ -4,6 +4,7 @@ import { api, del, post, put, patch } from './api';
 import { Landing } from './Landing';
 import { AvatarSelect } from './AvatarSelect';
 import { OnboardingFlow } from './OnboardingFlow';
+import { BuddyBaseLogo, BuddyBaseIcon } from './branding/BuddyBaseLogo';
 
 interface Overview {
   parent: PublicAccount;
@@ -155,13 +156,7 @@ export function App() {
           });
         }}>
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl overflow-hidden bg-white border border-surface-container-highest flex items-center justify-center shrink-0 shadow-sm">
-              <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Logo" className="w-full h-full object-cover" />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-headline-md text-headline-md text-on-surface leading-none">Buddy<span className="text-primary">Base</span></span>
-              <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
-            </div>
+            <BuddyBaseLogo theme="light" size={40} />
           </div>
           <div className="flex bg-surface-container-low rounded-xl p-1 gap-1">
             <button type="button" className={`flex-1 py-2 rounded-lg font-label-sm text-label-sm transition-all ${authMode === 'login' ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`} onClick={() => setAuthMode('login')}>Anmelden</button>
@@ -221,14 +216,8 @@ export function App() {
       {/* ===== Sidebar ===== */}
       <aside className="fixed left-0 top-0 h-full w-72 bg-surface-container-lowest shadow-bb-sidebar z-50 flex flex-col justify-between">
         <div className="flex flex-col">
-          <div className="h-16 px-space-lg flex items-center gap-2.5 bg-surface-container-lowest">
-            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-surface-container-high flex items-center justify-center shrink-0 shadow-sm">
-              <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Logo" className="w-full h-full object-cover" />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-headline-sm text-headline-sm text-on-surface leading-none">Buddy<span className="text-primary">Base</span></span>
-              <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
-            </div>
+          <div className="h-16 px-space-lg flex items-center bg-surface-container-lowest">
+            <BuddyBaseLogo variant="badge" theme="light" size={38} />
           </div>
           <div className="px-space-md pt-space-md">
             <p className="px-space-sm pb-space-xs font-label-sm text-label-sm uppercase tracking-wider text-outline">Verwaltung &amp; Schutz</p>
@@ -280,9 +269,7 @@ export function App() {
         <header className="fixed top-0 left-72 right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl shadow-bb-sidebar z-40 flex items-center justify-between px-space-lg">
           <div className="flex items-center gap-space-md">
             <div className="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-full border border-surface-container-highest/70">
-              <div className="w-4 h-4 rounded-sm overflow-hidden shrink-0">
-                <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Signet" className="w-full h-full object-cover" />
-              </div>
+              <BuddyBaseIcon size={16} className="rounded-sm overflow-hidden" />
               <span className="font-mono-sm text-mono-sm text-on-surface-variant">{window.location.host}</span>
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-primary-container/15 text-primary text-[10px] font-bold">
                 <span className="bb-dot bg-primary-container" /> Zero-Knowledge
