@@ -145,8 +145,31 @@ export async function createPairingCode(child: AccountRow): Promise<PairingCodeV
   return { code, expiresAt: row.expiresAt };
 }
 
-export async function consumePairingCode(child: AccountRow, code: string, deviceId: string, deviceLabel?: string): Promise<void> {
-  const rows = await db.select().from(pairingCodes).where(eq(pairingCodes.accountId, child.id));
+/** Findet den passenden aktiven Kopplungscode und gibt die Kinder der Familie zurück (für den Setup-Client, Schritt 3). */
+export async function listChildrenForPairingCode(code: string): Promise<{ children: Array<{ id: string; displayName: string; username: string; grade: number; avatar: string; online: boolean }>; expiresAt: number }> {
+  const rows = await db.select().from(pairingCodes);
+  const active = rows
+    .filter((row) => !row.usedAt && row.expiresAt > now())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .find((row) => verifySecret(code, row.codeHash));
+  if (!active) throw new Error('APPROVAL_NOT_FOUND');
+  const [child] = await db.select().from(accounts).where(eq(accounts.id, active.accountId));
+  if (!child?.parentAccountId) throw new Error('NO_PARENT');
+  const children = await db.select().from(accounts).where(eq(accounts.parentAccountId, child.parentAccountId));
+  return {
+    children: children.map((entry) => ({
+      id: entry.id,
+      displayName: entry.displayName,
+      username: entry.username,
+      grade: entry.grade,
+      avatar: entry.avatar,
+      online: false,
+    })),
+    expiresAt: active.expiresAt,
+  };
+}
+
+export async function consumePairingCode(child: AccountRow, code: string, deviceId: string, deviceLabel?: string): Promise<void> {  const rows = await db.select().from(pairingCodes).where(eq(pairingCodes.accountId, child.id));
   const active = rows
     .filter((row) => !row.usedAt)
     .sort((a, b) => b.createdAt - a.createdAt)[0];

@@ -20,6 +20,10 @@ export const pairingLoginSchema = z.object({
   code: z.string().regex(/^\d{6}$/),
 });
 
+export const pairingChildrenSchema = z.object({
+  code: z.string().regex(/^\d{6}$/),
+});
+
 export const pairingCodeView = {
   code: z.string(),
   expiresAt: z.number(),

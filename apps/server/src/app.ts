@@ -23,9 +23,9 @@ import { getRules, getUsageStatus, setRules, setPaused, startSession, endSession
 import { grantBonus, startBonusTask, submitBonusTask } from './bonus.js';
 import { mailConfigured } from './mail.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
-import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode } from './onboarding.js';
+import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode, listChildrenForPairingCode } from './onboarding.js';
 import { deleteParentAccount } from './account-cleanup.js';
-import { verifyEmailSchema } from '@kidsplace/shared';
+import { verifyEmailSchema, pairingChildrenSchema } from '@kidsplace/shared';
 import { eq } from 'drizzle-orm';
 
 const errorCodes: Record<string, number> = {
@@ -213,6 +213,13 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (name.length < 2 || name.length > 40) throw new Error('BAD_REQUEST');
       const rows = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.username, name));
       await reply.send({ available: rows.length === 0 });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/pairing-children', async (request, reply) => {
+    try {
+      const input = pairingChildrenSchema.parse(request.body);
+      await reply.send(await listChildrenForPairingCode(input.code));
     } catch (error) { fail(reply, error); }
   });
 
