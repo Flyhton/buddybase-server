@@ -18,6 +18,8 @@ export const loginSchema = z.object({
   username: z.string().trim().min(2).max(40).optional(),
   password: z.string().min(1).max(128).optional(),
   pin: z.string().regex(/^\d{4,10}$/).optional(),
+  deviceId: z.string().trim().min(8).max(128).optional(),
+  deviceLabel: z.string().trim().min(1).max(120).optional(),
 });
 
 export const AVATARS = ['🦊', '🐼', '🐯', '🐰', '🐸', '🐧', '🦁', '🐨', '🐥', '🐳', '🦖', '🚀', '⭐', '🌈', '🍀', '🎮'] as const;
@@ -61,6 +63,12 @@ export const listMessagesQuerySchema = z.object({
   before: z.coerce.number().int().positive().optional(),
 });
 
+export const deviceApprovalConfirmSchema = z.object({
+  approvalId: z.string().min(1).max(80),
+  code: z.string().regex(/^\d{6}$/),
+  deviceId: z.string().trim().min(8).max(128),
+});
+
 export type AccountType = z.infer<typeof accountTypeSchema>;
 export type FriendshipStatus = z.infer<typeof friendshipStatusSchema>;
 export type RegisterAdultInput = z.infer<typeof registerAdultSchema>;
@@ -97,6 +105,7 @@ export interface FriendshipView {
   id: string;
   requesterId: string;
   peer: PublicAccount;
+  peerOnline: boolean;
   status: FriendshipStatus;
   childApproved: boolean;
   parentApproved: boolean;
@@ -128,6 +137,29 @@ export interface UsageStatus {
   usedSeconds: number;
   limitSeconds: number;
   reason: 'ok' | 'limit' | 'window';
+}
+
+export interface TrustedDeviceView {
+  id: string;
+  accountId: string;
+  label: string | null;
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+export interface DeviceApprovalPendingView {
+  id: string;
+  accountId: string;
+  childName: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface DeviceApprovalRequired {
+  approvalRequired: true;
+  approvalId: string;
+  expiresAt: number;
+  childId: string;
 }
 
 export interface ServerEvents {

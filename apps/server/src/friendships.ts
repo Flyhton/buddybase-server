@@ -1,6 +1,7 @@
 import { and, eq, or } from 'drizzle-orm';
 import type { FriendshipStatus, FriendshipView, PublicAccount } from '@kidsplace/shared';
 import { publicAccount, type AccountRow } from './auth.js';
+import { cache, presenceKey } from './cache.js';
 import { db } from './db/client.js';
 import { accounts, friendships, rooms, roomMembers } from './db/schema.js';
 import { emitFriendship } from './events.js';
@@ -46,7 +47,15 @@ export async function requestFriendship(requester: AccountRow, targetUsername: s
       and(eq(friendships.requesterId, target.id), eq(friendships.addresseeId, requester.id)),
     ),
   );
-  if (existing.length) throw new Error('ALREADY_EXISTS');
+  if (existing.length) {
+    const prev = existing[0]!;
+    if (prev.status === 'rejected' && prev.rejectionReason === 'blocked') throw new Error('BLOCKED');
+    if (prev.status === 'rejected') {
+      await db.delete(friendships).where(eq(friendships.id, prev.id));
+    } else {
+      throw new Error('ALREADY_EXISTS');
+    }
+  }
 
   const adults = requester.accountType === 'adult';
   const row: FriendshipRow = {
@@ -154,6 +163,12 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
   const dmRooms = await db.select().from(rooms);
   const roomByFriendship = new Map(dmRooms.filter((room) => room.friendshipId).map((room) => [room.friendshipId!, room.id]));
 
+  const onlineEntries = await Promise.all(relevant.map(async (row) => {
+    const peerId = ids.includes(row.requesterId) ? row.addresseeId : row.requesterId;
+    return [peerId, (await cache.exists(presenceKey(peerId))) > 0] as const;
+  }));
+  const onlineById = new Map(onlineEntries);
+
   return relevant.map((row): FriendshipView => {
     const peerId = ids.includes(row.requesterId) ? row.addresseeId : row.requesterId;
     const peer = byId.get(peerId) as AccountRow;
@@ -161,6 +176,7 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
       id: row.id,
       requesterId: row.requesterId,
       peer: publicAccount(peer),
+      peerOnline: onlineById.get(peerId) ?? false,
       status: computeStatus(row),
       childApproved: row.requesterChildApproved && row.addresseeChildApproved,
       parentApproved: row.requesterParentApproved && row.addresseeParentApproved,
@@ -168,6 +184,30 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
       createdAt: row.createdAt,
     };
   });
+}
+
+async function canManageFriendship(friendship: FriendshipRow, actor: AccountRow): Promise<boolean> {
+  if (actor.id === friendship.requesterId || actor.id === friendship.addresseeId) return true;
+  if (actor.accountType === 'adult') {
+    const children = await db.select().from(accounts).where(eq(accounts.parentAccountId, actor.id));
+    const childIds = new Set(children.map((c) => c.id));
+    return childIds.has(friendship.requesterId) || childIds.has(friendship.addresseeId);
+  }
+  return false;
+}
+
+export async function removeFriendship(friendship: FriendshipRow, actor: AccountRow): Promise<void> {
+  if (!(await canManageFriendship(friendship, actor))) throw new Error('NOT_ALLOWED');
+  await db.delete(friendships).where(eq(friendships.id, friendship.id));
+  emitFriendship(friendship.id, 'rejected');
+}
+
+export async function blockFriendship(friendship: FriendshipRow, actor: AccountRow): Promise<void> {
+  if (!(await canManageFriendship(friendship, actor))) throw new Error('NOT_ALLOWED');
+  await db.update(friendships)
+    .set({ status: 'rejected', rejectionReason: 'blocked', updatedAt: now() })
+    .where(eq(friendships.id, friendship.id));
+  emitFriendship(friendship.id, 'rejected');
 }
 
 export async function assertApprovedFriendship(a: string, b: string): Promise<boolean> {

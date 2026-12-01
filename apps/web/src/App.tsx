@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow } from '@kidsplace/shared';
-import { api, formatSeconds, post, put, patch } from './api';
+import type { ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
+import { api, del, formatSeconds, post, put, patch } from './api';
 import { AVATARS } from '@kidsplace/shared';
 import { Landing } from './Landing';
 
@@ -203,6 +203,16 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
   const [minutes, setMinutes] = useState(child.rules.dailyMinutes);
   const [windows, setWindows] = useState<TimeWindow[]>(child.rules.windows);
   const [open, setOpen] = useState(false);
+  const [devices, setDevices] = useState<TrustedDeviceView[]>([]);
+
+  const loadDevices = useCallback(async () => {
+    const res = await api<{ devices: TrustedDeviceView[] }>(`/parent/children/${child.id}/devices`);
+    setDevices(res.devices);
+  }, [child.id]);
+
+  useEffect(() => {
+    if (open) void loadDevices().catch(() => {});
+  }, [open, loadDevices]);
 
   return (
     <div className="child-card">
@@ -244,6 +254,21 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
               dailyMinutes: minutes, windows, timezone: child.rules.timezone,
             }))}>Speichern</button>
             <button onClick={() => setWindows([...windows, { days: [0, 1, 2, 3, 4, 5, 6], start: '16:00', end: '20:00' }])}>Fenster hinzufügen</button>
+          </div>
+
+          <div className="stack" style={{ marginTop: 12 }}>
+            <h4>Bestätigte Geräte</h4>
+            <p className="muted">Neue Geräte müssen per E-Mail-Code bestätigt werden, bevor sich das Kind anmelden kann.</p>
+            {devices.length === 0 && <p className="muted">Noch keine bestätigten Geräte.</p>}
+            {devices.map((d) => (
+              <div key={d.id} className="row-actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong>{d.label || 'Gerät'}</strong>
+                  <div className="muted">Zuletzt: {new Date(d.lastSeenAt).toLocaleString()}</div>
+                </div>
+                <button onClick={() => void run(async () => { await del(`/parent/devices/${d.id}`); await loadDevices(); })}>Entfernen</button>
+              </div>
+            ))}
           </div>
         </div>
       )}

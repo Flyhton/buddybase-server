@@ -84,3 +84,29 @@ export const auditLog = pgTable('audit_log', {
   target: text('target').notNull(),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 });
+
+export const trustedDevices = pgTable('trusted_devices', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  deviceIdHash: text('device_id_hash').notNull(),
+  label: text('label'),
+  approvedBy: text('approved_by').references(() => accounts.id, { onDelete: 'set null' }),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  lastSeenAt: bigint('last_seen_at', { mode: 'number' }).notNull(),
+}, (table) => [
+  uniqueIndex('trusted_devices_account_device_unique').on(table.accountId, table.deviceIdHash),
+  index('idx_trusted_devices_account').on(table.accountId),
+]);
+
+export const deviceApprovals = pgTable('device_approvals', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  deviceIdHash: text('device_id_hash').notNull(),
+  codeHash: text('code_hash').notNull(),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  attempts: bigint('attempts', { mode: 'number' }).notNull().default(0),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}, (table) => [
+  index('idx_device_approvals_account').on(table.accountId),
+  index('idx_device_approvals_expires').on(table.expiresAt),
+]);

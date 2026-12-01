@@ -15,6 +15,13 @@
       "when": 1796022651566,
       "tag": "0001_avatar",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796108636224,
+      "tag": "0002_flashy_spiral",
+      "breakpoints": true
     }
   ]
 }

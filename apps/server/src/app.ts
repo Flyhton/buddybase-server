@@ -2,11 +2,11 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
-import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema } from '@kidsplace/shared';
+import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema, deviceApprovalConfirmSchema } from '@kidsplace/shared';
 import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, updateAvatar, type AccountRow } from './auth.js';
 import { config } from './config.js';
 import { cache, presenceKey } from './cache.js';
-import { childApprove, getFriendship, listFriendships, parentDecision, requestFriendship } from './friendships.js';
+import { blockFriendship, childApprove, getFriendship, listFriendships, parentDecision, removeFriendship, requestFriendship } from './friendships.js';
 import { events } from './events.js';
 import { now } from './crypto.js';
 import { db } from './db/client.js';
@@ -17,6 +17,7 @@ import { emitVoiceWaiting } from './events.js';
 import { enforceLimits, type EnforcedSession } from './enforcement.js';
 import { notifyParents, trySendMail } from './mail.js';
 import { getRules, getUsageStatus, setRules, startSession, endSession, tickSession } from './usage.js';
+import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
 import { eq } from 'drizzle-orm';
 
 const errorCodes: Record<string, number> = {
@@ -25,6 +26,9 @@ const errorCodes: Record<string, number> = {
   NOT_YOUR_CHILD: 403, REJECTED: 409, ROOM_NOT_FOUND: 404,
   FRIENDSHIP_NOT_APPROVED: 403, NOT_A_MEMBER: 403, INVALID_TARGET: 403,
   VOICE_NOT_CONFIGURED: 503, VOICE_LIMIT: 403, USAGE_LIMIT: 403,
+  APPROVAL_NOT_FOUND: 404, APPROVAL_EXPIRED: 410, DEVICE_MISMATCH: 403,
+  APPROVAL_LOCKED: 429, INVALID_CODE: 401, PARENT_EMAIL_MISSING: 400,
+  NO_PARENT: 400, DEVICE_NOT_FOUND: 404, BLOCKED: 403,
 };
 
 async function assertUsageAllowed(account: AccountRow): Promise<void> {
@@ -75,6 +79,35 @@ export async function buildApp(): Promise<FastifyInstance> {
         await reply.code(401).send({ error: 'Anmeldung fehlgeschlagen.', code: 'INVALID_CREDENTIALS' });
         return;
       }
+
+      if (account.accountType === 'child') {
+        const deviceId = input.deviceId?.trim();
+        if (!deviceId) {
+          await reply.code(400).send({ error: 'Geräte-ID fehlt. Bitte aktualisiere die App.', code: 'DEVICE_ID_REQUIRED' });
+          return;
+        }
+        const trusted = await isTrustedDevice(account.id, deviceId);
+        if (!trusted) {
+          const approval = await createDeviceApproval(account, deviceId, input.deviceLabel);
+          await reply.code(202).send({
+            approvalRequired: true,
+            approvalId: approval.approvalId,
+            expiresAt: approval.expiresAt,
+            childId: account.id,
+          });
+          return;
+        }
+      }
+
+      await createSession(reply, account.id);
+      await reply.send({ account: publicAccount(account) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/device-approval/confirm', async (request, reply) => {
+    try {
+      const input = deviceApprovalConfirmSchema.parse(request.body);
+      const account = await confirmDeviceApproval(input);
       await createSession(reply, account.id);
       await reply.send({ account: publicAccount(account) });
     } catch (error) { fail(reply, error); }
@@ -158,6 +191,27 @@ export async function buildApp(): Promise<FastifyInstance> {
     } catch (error) { fail(reply, error); }
   });
 
+  app.get('/api/parent/children/:id/devices', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const devices = await listTrustedDevices(child.id);
+      await reply.send({
+        devices: devices.map((d) => ({ id: d.id, accountId: d.accountId, label: d.label, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt })),
+      });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.delete('/api/parent/devices/:id', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      await revokeTrustedDevice(currentAccount(request), params.id);
+      await reply.send({ ok: true });
+    } catch (error) { fail(reply, error); }
+  });
+
   app.post('/api/parent/friendships/:id/approve', { preHandler: requireAdult }, async (request, reply) => {
     try {
       const { id: friendshipId } = request.params as { id: string };
@@ -199,6 +253,26 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!friendship) throw new Error('ROOM_NOT_FOUND');
       const updated = await childApprove(friendship, currentAccount(request));
       await reply.send({ status: updated.status });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.delete('/api/friends/:id', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: friendshipId } = request.params as { id: string };
+      const friendship = await getFriendship(friendshipId);
+      if (!friendship) throw new Error('ROOM_NOT_FOUND');
+      await removeFriendship(friendship, currentAccount(request));
+      await reply.send({ ok: true });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/friends/:id/block', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const { id: friendshipId } = request.params as { id: string };
+      const friendship = await getFriendship(friendshipId);
+      if (!friendship) throw new Error('ROOM_NOT_FOUND');
+      await blockFriendship(friendship, currentAccount(request));
+      await reply.send({ ok: true });
     } catch (error) { fail(reply, error); }
   });
 
@@ -316,12 +390,18 @@ export async function buildApp(): Promise<FastifyInstance> {
       await cache.set(presenceKey(account.id), '1', 'EX', 90);
       await broadcastPresence(account.id, true);
 
-      const heartbeat = setInterval(() => void tickSession(connectionId), 15_000);
+      const heartbeat = setInterval(() => {
+        void tickSession(connectionId);
+        void cache.set(presenceKey(account.id), '1', 'EX', 90);
+      }, 15_000);
 
       socket.on('message', (raw) => {
         try {
           const message = JSON.parse(raw.toString()) as { type?: string; roomId?: string };
-          if (message.type === 'ping') void tickSession(connectionId);
+          if (message.type === 'ping') {
+            void tickSession(connectionId);
+            void cache.set(presenceKey(account.id), '1', 'EX', 90);
+          }
           if (message.type === 'join' && message.roomId) {
             void joinRoom(account, message.roomId!);
           }
@@ -331,7 +411,13 @@ export async function buildApp(): Promise<FastifyInstance> {
       socket.on('close', () => {
         clearInterval(heartbeat);
         sockets.delete(connectionId);
-        void endSession(connectionId).then(() => broadcastPresence(account.id, false));
+        void endSession(connectionId).then(async () => {
+          const stillOnline = [...sockets.values()].some((s) => s.accountId === account.id);
+          if (!stillOnline) {
+            await cache.del(presenceKey(account.id));
+            await broadcastPresence(account.id, false);
+          }
+        });
       });
     })();
   });
