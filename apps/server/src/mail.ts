@@ -5,7 +5,7 @@ const smtpPort = Number(process.env.SMTP_PORT ?? process.env.MAIL_PORT ?? 587);
 const smtpUser = process.env.SMTP_USER ?? process.env.MAIL_USER ?? '';
 const smtpPassword = process.env.SMTP_PASSWORD ?? process.env.MAIL_PASSWORD ?? '';
 const smtpSecure = (process.env.SMTP_SECURE ?? '').toLowerCase() === 'true' || smtpPort === 465;
-const mailFrom = process.env.MAIL_FROM ?? 'auth@buddy-base.de';
+const mailFrom = process.env.MAIL_FROM ?? 'info@buddy-base.de';
 const mailFromName = process.env.MAIL_FROM_NAME ?? 'BuddyBase';
 const publicUrl = process.env.PUBLIC_URL ?? 'http://localhost:5173';
 

@@ -3,6 +3,7 @@ import type { PairingCodeView } from '@kidsplace/shared';
 import { AvatarSelect } from './AvatarSelect';
 import { OnboardingShell, type OnboardingStep } from './OnboardingShell';
 import { api, post, put } from './api';
+import { mailSenderInfo } from './mailSender';
 
 interface ChildDraft {
   displayName: string;
@@ -195,7 +196,7 @@ export function OnboardingFlow({ email, displayName, onFinish }: { email: string
                 {cooldown > 0 ? `Code erneut senden in ${cooldown} Sekunden` : 'Code erneut senden'}
               </button>
               <p className="font-body-sm text-body-sm text-outline">
-                Tipp: Überprüfe auch deinen Spam-Ordner. Der offizielle Absender lautet <strong className="text-on-surface-variant">auth@buddy-base.de</strong>.
+                Tipp: Überprüfe auch deinen Spam-Ordner. Der offizielle Absender lautet <strong className="text-on-surface-variant">{mailSenderInfo.from}</strong>.
               </p>
             </form>
           </div>

@@ -4,7 +4,7 @@ import type { PairingCodeView } from '@kidsplace/shared';
 import { db } from './db/client.js';
 import { accounts, deviceApprovals, emailVerifications, pairingCodes, trustedDevices } from './db/schema.js';
 import { hashSecret, id, now, verifySecret } from './crypto.js';
-import { trySendMail, emailLayout, codeBlockHtml } from './mail.js';
+import { trySendMail, emailLayout, codeBlockHtml, mailSenderInfo } from './mail.js';
 import { deviceIdHash, TrustedDeviceInsert } from './device-approvals.js';
 import type { AccountRow } from './auth.js';
 
@@ -60,7 +60,7 @@ export async function createEmailVerification(account: AccountRow): Promise<{ ma
       '',
       'Warum diese Verifikation wichtig ist: Sie schützt die Freigaben deines Kindes und stellt sicher, dass Fremde niemals Geräte koppeln oder Sprachräume betreten können.',
       '',
-      'Absender dieser E-Mail ist auth@buddy-base.de. Bitte prüfe auch den Spam-Ordner.',
+      `Absender dieser E-Mail ist ${mailSenderInfo.from}. Bitte prüfe auch den Spam-Ordner.`,
     ].join('\n'),
     html: emailLayout({
       title: 'Sicherheits-Code bestätigen',
@@ -68,7 +68,7 @@ export async function createEmailVerification(account: AccountRow): Promise<{ ma
         <p>Hallo ${account.displayName},</p>
         <p>dein BuddyBase-Elternkonto wartet auf die Bestätigung deiner E-Mail-Adresse. <strong>Gib diesen Code nur ein, wenn du die Registrierung selbst gestartet hast.</strong></p>
         ${codeBlockHtml(code, '6-stelliger Sicherheits-Code')}
-        <p>Der Code ist <strong>10 Minuten</strong> gültig. Offizieller Absender: <strong>auth@buddy-base.de</strong> — bitte prüfe auch den Spam-Ordner.</p>
+        <p>Der Code ist <strong>10 Minuten</strong> gültig. Offizieller Absender: <strong>${mailSenderInfo.from}</strong> — bitte prüfe auch den Spam-Ordner.</p>
         <p style="background:#f1f4f7;border-radius:8px;padding:12px;font-size:13px;">Warum diese Verifikation wichtig ist: Sie schützt die Freigaben deines Kindes und stellt sicher, dass Fremde niemals Geräte koppeln oder Sprachräume betreten können.</p>
       `,
     }),
