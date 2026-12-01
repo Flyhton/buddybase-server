@@ -59,7 +59,7 @@ export function App() {
     return (
       <Landing
         onParent={() => { setShowLanding(false); setAuthMode('register'); }}
-        onKids={() => { window.location.href = (import.meta.env.VITE_CLIENT_URL as string | undefined) ?? 'http://localhost:5174'; }}
+        onKids={() => { window.location.href = (import.meta.env.VITE_CLIENT_URL as string | undefined) ?? 'https://buddy-base.de/kids#download'; }}
       />
     );
   }
