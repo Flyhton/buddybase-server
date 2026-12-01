@@ -3,7 +3,7 @@ import type { FriendshipStatus, FriendshipView, PublicAccount } from '@kidsplace
 import { publicAccount, type AccountRow } from './auth.js';
 import { cache, presenceKey } from './cache.js';
 import { db } from './db/client.js';
-import { accounts, friendships, rooms, roomMembers } from './db/schema.js';
+import { accounts, friendships, rooms, roomMembers, screenTimeRules } from './db/schema.js';
 import { emitFriendship } from './events.js';
 import { id, now } from './crypto.js';
 
@@ -55,6 +55,13 @@ export async function requestFriendship(requester: AccountRow, targetUsername: s
     } else {
       throw new Error('ALREADY_EXISTS');
     }
+  }
+
+  // Policy „Fremde Anfragen blockieren“: dem Kind können keine Anfragen geschickt werden.
+  if (target.accountType === 'child') {
+    const [targetRules] = await db.select({ blockStrangers: screenTimeRules.blockStrangers })
+      .from(screenTimeRules).where(eq(screenTimeRules.accountId, target.id));
+    if (targetRules?.blockStrangers) throw new Error('REQUESTS_BLOCKED');
   }
 
   const adults = requester.accountType === 'adult';

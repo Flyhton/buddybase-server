@@ -12,38 +12,76 @@ export interface Rules {
   windows: TimeWindow[];
   chatWindows: TimeWindow[] | null;
   voiceWindows: TimeWindow[] | null;
+  pttRequired: boolean;
+  blockStrangers: boolean;
+  dmVoiceOnly: boolean;
+  chatFilter: 'aus' | 'normal' | 'streng';
+  pausedUntil: number | null;
   timezone: string;
 }
 
+const DEFAULT_RULES: Rules = {
+  dailyMinutes: 120, windows: [], chatWindows: null, voiceWindows: null,
+  pttRequired: false, blockStrangers: false, dmVoiceOnly: false, chatFilter: 'aus',
+  pausedUntil: null, timezone: 'Europe/Berlin',
+};
+
 export async function getRules(accountId: string): Promise<Rules> {
   const rows = await db.select().from(screenTimeRules).where(eq(screenTimeRules.accountId, accountId));
-  if (!rows.length) return { dailyMinutes: 120, windows: [], chatWindows: null, voiceWindows: null, timezone: 'Europe/Berlin' };
+  if (!rows.length) return DEFAULT_RULES;
+  const row = rows[0]!;
   return {
-    dailyMinutes: rows[0]!.dailyMinutes,
-    windows: rows[0]!.windows,
-    chatWindows: rows[0]!.chatWindows ?? null,
-    voiceWindows: rows[0]!.voiceWindows ?? null,
-    timezone: rows[0]!.timezone,
+    dailyMinutes: row.dailyMinutes,
+    windows: row.windows,
+    chatWindows: row.chatWindows ?? null,
+    voiceWindows: row.voiceWindows ?? null,
+    pttRequired: row.pttRequired,
+    blockStrangers: row.blockStrangers,
+    dmVoiceOnly: row.dmVoiceOnly,
+    chatFilter: (row.chatFilter as Rules['chatFilter']) ?? 'aus',
+    pausedUntil: row.pausedUntil ?? null,
+    timezone: row.timezone,
   };
 }
 
-export async function setRules(accountId: string, input: { dailyMinutes: number; windows: TimeWindow[]; chatWindows?: TimeWindow[] | null; voiceWindows?: TimeWindow[] | null; timezone?: string }): Promise<Rules> {
+export async function setRules(
+  accountId: string,
+  input: {
+    dailyMinutes: number; windows: TimeWindow[];
+    chatWindows?: TimeWindow[] | null; voiceWindows?: TimeWindow[] | null;
+    pttRequired?: boolean; blockStrangers?: boolean; dmVoiceOnly?: boolean;
+    chatFilter?: 'aus' | 'normal' | 'streng';
+    timezone?: string;
+  },
+): Promise<Rules> {
   const current = await getRules(accountId);
   const timezone = input.timezone ?? current.timezone;
   const chatWindows = input.chatWindows !== undefined ? input.chatWindows : current.chatWindows;
   const voiceWindows = input.voiceWindows !== undefined ? input.voiceWindows : current.voiceWindows;
-  await db.insert(screenTimeRules).values({
+  const values = {
     accountId,
     dailyMinutes: input.dailyMinutes,
     windows: input.windows,
     chatWindows,
     voiceWindows,
+    pttRequired: input.pttRequired ?? current.pttRequired,
+    blockStrangers: input.blockStrangers ?? current.blockStrangers,
+    dmVoiceOnly: input.dmVoiceOnly ?? current.dmVoiceOnly,
+    chatFilter: input.chatFilter ?? current.chatFilter,
     timezone,
-  }).onConflictDoUpdate({
+  };
+  await db.insert(screenTimeRules).values(values).onConflictDoUpdate({
     target: screenTimeRules.accountId,
-    set: { dailyMinutes: input.dailyMinutes, windows: input.windows, chatWindows, voiceWindows, timezone },
+    set: values,
   });
   return getRules(accountId);
+}
+
+/** Kind in den Ruhemodus versetzen (pausedUntil: 0 = unbefristet, Timestamp = bis, null = aktiv). */
+export async function setPaused(accountId: string, paused: boolean): Promise<void> {
+  await db.update(screenTimeRules)
+    .set({ pausedUntil: paused ? 0 : null })
+    .where(eq(screenTimeRules.accountId, accountId));
 }
 
 function featureWindowsOf(rules: Rules, feature: FeatureName): TimeWindow[] {
@@ -147,7 +185,8 @@ export async function getUsageStatus(accountId: string, timestamp = now()): Prom
   const limitSeconds = rules.dailyMinutes * 60 + bonusSeconds;
 
   let reason: UsageStatus['reason'] = 'ok';
-  if (usedSeconds >= limitSeconds) reason = 'limit';
+  if (rules.pausedUntil !== null) reason = 'paused';
+  if (reason === 'ok' && usedSeconds >= limitSeconds) reason = 'limit';
   if (reason === 'ok' && rules.windows.length) {
     const inside = rules.windows.some((window) => windowCovers(window, local.weekday, minute));
     if (!inside) reason = 'window';

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
+import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
 import { api, del, formatSeconds, post, put, patch } from './api';
 import { AVATARS } from '@kidsplace/shared';
 import { Landing } from './Landing';
@@ -12,6 +12,21 @@ interface Overview {
 }
 
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
+const AUDIT_LABELS: Record<string, string> = {
+  'friendship.approved': 'Freundschaft freigegeben',
+  'friendship.rejected': 'Freundschaft abgelehnt',
+  'rules.updated': 'Zeitregeln geändert',
+  'grade.updated': 'Klassenstufe geändert',
+  'bonus.granted': 'Bonuszeit geschenkt',
+  'child.paused': 'Kind pausiert',
+  'child.resumed': 'Kind fortgesetzt',
+  'family.paused': 'Familien-Sofortpause aktiviert',
+  'family.resumed': 'Familien-Sofortpause beendet',
+  'child.pin_changed': 'Kinder-PIN geändert',
+  'device.revoked': 'Gerät entfernt',
+  'child.created': 'Kinderprofil angelegt',
+};
 
 export function App() {
   const [account, setAccount] = useState<PublicAccount | null>(null);
@@ -28,6 +43,7 @@ export function App() {
   const [newRoomType, setNewRoomType] = useState<'text' | 'voice'>('text');
   const [busy, setBusy] = useState(false);
   const [deviceCounts, setDeviceCounts] = useState<Record<string, number>>({});
+  const [auditEntries, setAuditEntries] = useState<AuditEntryView[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -68,11 +84,29 @@ export function App() {
       await load();
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Aktion fehlgeschlagen.');
+      const message = err instanceof Error ? err.message : 'Aktion fehlgeschlagen.';
+      const texts: Record<string, string> = {
+        REQUESTS_BLOCKED: 'Dieses Kind blockiert Anfragen von Fremden.',
+        CHAT_FILTERED: 'Nachricht wurde durch den strengen Chat-Filter blockiert.',
+        PTT_REQUIRED: 'Push-to-Talk ist für dieses Kind vorgeschrieben.',
+        NOT_YOUR_CHILD: 'Aktion nur für eigene Kinder.',
+      };
+      setError(texts[message] ?? message);
     } finally {
       setBusy(false);
     }
   };
+
+  const loadAudit = useCallback(async () => {
+    try {
+      const res = await api<{ entries: AuditEntryView[] }>('/parent/audit');
+      setAuditEntries(res.entries);
+    } catch {
+      /* Audit optional */
+    }
+  }, []);
+
+  useEffect(() => { if (account) void loadAudit(); }, [account, loadAudit]);
 
   if (!account && showLanding) {
     return (
@@ -122,6 +156,7 @@ export function App() {
   const onlineCount = children.filter((child) => child.online).length;
   const deviceTotal = Object.values(deviceCounts).reduce((sum, count) => sum + count, 0);
   const windowCount = children.reduce((sum, child) => sum + child.rules.windows.length, 0);
+  const familyPaused = children.length > 0 && children.every((child) => child.rules.pausedUntil !== null);
 
   return (
     <div className="portal">
@@ -185,6 +220,14 @@ export function App() {
             <div className="wb-chip"><span className="teal">🔒</span> <strong>Datenschutz-Garantie:</strong> Keine Einsicht in private Text- oder Sprachinhalte. Ende-zu-Ende gesichert.</div>
             <div className="wb-actions">
               <button type="button" onClick={() => document.getElementById('kind-hinzufuegen')?.scrollIntoView({ behavior: 'smooth' })}>＋ Weiteres Kind hinzufügen</button>
+              <button
+                type="button"
+                className={familyPaused ? 'pause-active' : 'danger'}
+                disabled={children.length === 0}
+                onClick={() => { if (window.confirm(familyPaused ? 'Pause für ALLE Kinder aufheben?' : 'Sprach- und Chatzugriff für ALLE Kinder jetzt sofort pausieren?')) void run(() => post('/parent/family-pause', { paused: !familyPaused })); }}
+              >
+                {familyPaused ? '▶ Familie fortsetzen' : '⏸ Familien-Sofortpause'}
+              </button>
             </div>
           </section>
 
@@ -302,6 +345,23 @@ export function App() {
               </form>
             </section>
 
+            <section className="panel audit-panel" id="audit">
+              <h3>🕘 Kürzliche Aktivitäten</h3>
+              {auditEntries.map((entry) => (
+                <div className="audit-row" key={entry.id}>
+                  <span className={`audit-ico ${entry.action.includes('paused') ? 'coral' : entry.action.includes('bonus') ? 'amber' : ''}`}>
+                    {entry.action.includes('friendship') ? '🤝' : entry.action.includes('rules') ? '⏱' : entry.action.includes('bonus') ? '🎁' : entry.action.includes('device') ? '🔒' : entry.action.includes('paused') || entry.action.includes('family') ? '⏸' : entry.action.includes('pin') ? '🔑' : entry.action.includes('grade') ? '🎓' : '•'}
+                  </span>
+                  <div className="audit-meta">
+                    <strong>{AUDIT_LABELS[entry.action] ?? entry.action}</strong>
+                    <span className="muted">{entry.actor} · {entry.target}</span>
+                  </div>
+                  <span className="mono audit-time">{new Date(entry.createdAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              ))}
+              {auditEntries.length === 0 && <p className="muted">Noch keine Aktivitäten. Aktionen wie Freigaben, Regeländerungen und Bonus erscheinen hier revisionssicher.</p>}
+            </section>
+
             <section className="panel trust-panel" id="konto">
               <h3>Privatsphäre &amp; Vertrauen</h3>
               <p className="muted">BuddyBase nutzt serverseitige Sicherheitsregeln, um unerwünschte Kontakte zu unterbinden — ohne dass du private Chats oder Sprachnachrichten einsehen musst.</p>
@@ -328,8 +388,14 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
   const [voiceOverride, setVoiceOverride] = useState(Boolean(child.rules.voiceWindows?.length));
   const [grade, setGrade] = useState(child.grade);
   const [bonusMinutes, setBonusMinutes] = useState(15);
+  const [pttRequired, setPttRequired] = useState(child.rules.pttRequired);
+  const [blockStrangers, setBlockStrangers] = useState(child.rules.blockStrangers);
+  const [dmVoiceOnly, setDmVoiceOnly] = useState(child.rules.dmVoiceOnly);
+  const [chatFilter, setChatFilter] = useState(child.rules.chatFilter);
+  const [newPin, setNewPin] = useState('');
   const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<TrustedDeviceView[]>([]);
+  const paused = child.rules.pausedUntil !== null;
 
   const loadDevices = useCallback(async () => {
     const res = await api<{ devices: TrustedDeviceView[] }>(`/parent/children/${child.id}/devices`);
@@ -355,11 +421,22 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
       windows,
       chatWindows: chatOverride && chatWindows.length > 0 ? chatWindows : null,
       voiceWindows: voiceOverride && voiceWindows.length > 0 ? voiceWindows : null,
+      pttRequired,
+      blockStrangers,
+      dmVoiceOnly,
+      chatFilter,
       timezone: child.rules.timezone,
     });
     if (grade !== child.grade) {
       await patch(`/parent/children/${child.id}/grade`, { grade });
     }
+  });
+
+  const togglePause = () => void run(() => post(`/parent/children/${child.id}/pause`, { paused: !paused }));
+
+  const changePin = () => void run(async () => {
+    await patch(`/parent/children/${child.id}/pin`, { pin: newPin });
+    setNewPin('');
   });
 
   const grantBonus = () => void run(async () => {
@@ -392,12 +469,18 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
   return (
     <div className="kid-card">
       <div className="kc-head">
-        <div className="kc-avatar">{child.avatar || child.displayName.slice(0, 1)}<i className={`dot ${child.online ? 'teal' : ''}`} /></div>
+        <div className="kc-avatar">{child.avatar || child.displayName.slice(0, 1)}<i className={`dot ${paused ? 'amber' : child.online ? 'teal' : ''}`} /></div>
         <div className="kc-id">
           <h2>{child.displayName} <span className="tag">{child.grade}. Klasse</span></h2>
           <span className="muted mono">@{child.username}</span>
         </div>
-        <span className={`kc-status ${child.online ? 'teal' : ''}`}><i className={`dot ${child.online ? 'teal pulse' : ''}`} /> {child.online ? 'online' : 'offline'}</span>
+        {paused ? (
+          <span className="kc-status paused">⏸ Ruhemodus (Eltern-Pause)</span>
+        ) : child.voiceRoom ? (
+          <span className="kc-status teal">🔊 Im Voice: {child.voiceRoom}</span>
+        ) : (
+          <span className={`kc-status ${child.online ? 'teal' : ''}`}><i className={`dot ${child.online ? 'teal pulse' : ''}`} /> {child.online ? 'online' : 'offline'}</span>
+        )}
       </div>
       <div className="kc-budget">
         <div className="kc-budget-head"><span>Tägliches Zeitbudget</span><span className="mono">{Math.round(child.usedSeconds / 60)}m / {child.rules.dailyMinutes}m{child.bonusSecondsToday > 0 ? ` + ${Math.round(child.bonusSecondsToday / 60)}m Bonus` : ''}</span></div>
@@ -408,6 +491,7 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
         <div><span className="rule-label">App-Fenster</span><span>{windowText}</span></div>
         <div><span className="rule-label">Chat-Fenster</span><span>{featureText(chatOverride, chatWindows, 'Chat')}</span></div>
         <div><span className="rule-label">Voice-Fenster</span><span>{featureText(voiceOverride, voiceWindows, 'Voice')}</span></div>
+        <div><span className="rule-label">Schutz</span><span>{[pttRequired && 'PTT-Pflicht', blockStrangers && 'Fremde Anfragen blockiert', dmVoiceOnly && 'Nur 1:1 Voice', chatFilter !== 'aus' && `Filter: ${chatFilter}`].filter(Boolean).join(' · ') || 'Standard'}</span></div>
       </div>
       {open && (
         <div className="stack">
@@ -436,6 +520,21 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
           <div className="row-actions">
             <button onClick={saveAll}>Zeitregeln speichern</button>
           </div>
+          <div className="policies-box">
+            <div className="bonus-head">🛡 Sicherheitsregeln</div>
+            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={pttRequired} onChange={(e) => setPttRequired(e.target.checked)} /> Push-to-Talk-Pflicht (Voice nur mit PTT)</label></div>
+            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={blockStrangers} onChange={(e) => setBlockStrangers(e.target.checked)} /> Fremde Anfragen blockieren (nur das Kind sendet Anfragen)</label></div>
+            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={dmVoiceOnly} onChange={(e) => setDmVoiceOnly(e.target.checked)} /> Nur 1:1 Voice (keine Gruppen-Voice-Räume)</label></div>
+            <div className="policy-row filter-select">
+              <span>Chat-Filter:</span>
+              <select value={chatFilter} onChange={(e) => setChatFilter(e.target.value as typeof chatFilter)}>
+                <option value="aus">Aus</option>
+                <option value="normal">Normal (Wörter ersetzen)</option>
+                <option value="streng">Streng (Nachricht blockieren)</option>
+              </select>
+            </div>
+            <p className="muted">Alle Regeln werden serverseitig erzwungen — der Client kann sie nicht umgehen.</p>
+          </div>
           <div className="bonus-box">
             <div className="bonus-head">🎁 Bonuszeit (heute: {Math.round(child.bonusSecondsToday / 60)} Min)</div>
             <div className="inline-fields">
@@ -443,6 +542,13 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
               <button onClick={grantBonus}>Bonuszeit schenken</button>
             </div>
             <p className="muted">Bonus wird zum heutigen Budget addiert. Dein Kind kann zusätzlich selbst Aufgaben lösen (Mathe, Deutsch, Englisch — je nach Klassenstufe) und bekommt +5 Min pro gelöster Aufgabe (max. 30 Min/Tag).</p>
+          </div>
+          <div className="bonus-box pin-box">
+            <div className="bonus-head">🔑 Kinder-PIN ändern</div>
+            <div className="inline-fields">
+              <label>Neue PIN (4–10 Ziffern)<input value={newPin} onChange={(e) => setNewPin(e.target.value)} pattern="\d{4,10}" placeholder="aktuelle PIN bleibt, bis gespeichert" /></label>
+              <button className="secondary" disabled={newPin.length < 4 || newPin.length > 10} onClick={changePin}>PIN ändern</button>
+            </div>
           </div>
 
           <div className="stack">
@@ -463,6 +569,7 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
       )}
       <div className="kc-actions">
         <button onClick={() => setOpen(!open)}>{open ? 'Schließen' : 'Verwalten'}</button>
+        <button className={paused ? '' : 'danger'} onClick={togglePause}>{paused ? '▶ Fortsetzen' : '⏸ Pausieren'}</button>
         <span className="muted">{formatSeconds(child.usedSeconds)} heute</span>
       </div>
     </div>

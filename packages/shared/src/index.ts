@@ -49,8 +49,22 @@ export const screenTimeSchema = z.object({
   windows: z.array(timeWindowSchema).max(20),
   chatWindows: z.array(timeWindowSchema).max(20).nullable().optional(),
   voiceWindows: z.array(timeWindowSchema).max(20).nullable().optional(),
+  pttRequired: z.boolean().optional(),
+  blockStrangers: z.boolean().optional(),
+  dmVoiceOnly: z.boolean().optional(),
+  chatFilter: z.enum(['aus', 'normal', 'streng']).optional(),
   timezone: z.string().min(1).max(64).optional(),
 });
+
+export const setPauseSchema = z.object({
+  paused: z.boolean(),
+});
+
+export const changeChildPinSchema = z.object({
+  pin: z.string().regex(/^\d{4,10}$/),
+});
+
+export const CHAT_FILTER_LEVELS = ['aus', 'normal', 'streng'] as const;
 
 export const setGradeSchema = z.object({
   grade: z.number().int().min(1).max(13),
@@ -99,6 +113,8 @@ export type CreateChildInput = z.infer<typeof createChildSchema>;
 export type ScreenTimeInput = z.infer<typeof screenTimeSchema>;
 export type TimeWindow = z.infer<typeof timeWindowSchema>;
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
+export type SetPauseInput = z.infer<typeof setPauseSchema>;
+export type ChangeChildPinInput = z.infer<typeof changeChildPinSchema>;
 export type BonusSubject = z.infer<typeof bonusTaskStartSchema>['subject'];
 export type BonusGrantInput = z.infer<typeof bonusGrantSchema>;
 export type BonusTaskStartInput = z.infer<typeof bonusTaskStartSchema>;
@@ -120,6 +136,11 @@ export interface ScreenTimeRules {
   windows: TimeWindow[];
   chatWindows: TimeWindow[] | null;
   voiceWindows: TimeWindow[] | null;
+  pttRequired: boolean;
+  blockStrangers: boolean;
+  dmVoiceOnly: boolean;
+  chatFilter: 'aus' | 'normal' | 'streng';
+  pausedUntil: number | null;
   timezone: string;
 }
 
@@ -127,7 +148,7 @@ export type FeatureName = 'chat' | 'voice';
 
 export interface FeatureStatus {
   allowed: boolean;
-  reason: 'ok' | 'window' | 'limit';
+  reason: 'ok' | 'window' | 'limit' | 'paused';
 }
 
 export interface BonusTaskQuestion {
@@ -156,6 +177,15 @@ export interface ChildProfile extends PublicAccount {
   grade: number;
   online: boolean;
   friendCount: number;
+  voiceRoom: string | null;
+}
+
+export interface AuditEntryView {
+  id: string;
+  actor: string;
+  action: string;
+  target: string;
+  createdAt: number;
 }
 
 export interface FriendshipView {
@@ -203,7 +233,7 @@ export interface UsageStatus {
   usedSeconds: number;
   limitSeconds: number;
   bonusSeconds: number;
-  reason: 'ok' | 'limit' | 'window';
+  reason: 'ok' | 'limit' | 'window' | 'paused';
 }
 
 export interface TrustedDeviceView {

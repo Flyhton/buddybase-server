@@ -206,6 +206,25 @@ h3 { font-size: 18px; font-weight: 600; }
 .bonus-head { font-weight: 800; font-size: 14px; color: var(--kp-amber-600); }
 .tag { font-family: var(--kp-font-mono); font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--kp-light-surface-low); color: var(--kp-light-muted); font-weight: 700; }
 
+/* Pause / Policies / Audit */
+.kc-status.paused { background: rgba(196,155,53,.15); color: var(--kp-amber-600); }
+.dot.amber { background: var(--kp-amber-500); }
+button.danger { background: var(--kp-coral-500); }
+button.pause-active { background: var(--kp-amber-500); color: #251a00; }
+.policies-box { background: rgba(0,180,162,.06); border: 1px solid rgba(0,180,162,.25); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.policy-row { font-size: 13px; color: var(--kp-light-text-2); }
+.policy-row.filter-select { display: flex; align-items: center; gap: 8px; }
+.policy-row.filter-select select { max-width: 260px; }
+.audit-panel { display: flex; flex-direction: column; gap: 4px; }
+.audit-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(224,227,230,.6); }
+.audit-row:last-child { border-bottom: none; }
+.audit-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--kp-light-surface-low); display: grid; place-items: center; flex-shrink: 0; }
+.audit-ico.coral { background: #ffdad5; }
+.audit-ico.amber { background: #ffdf9b; }
+.audit-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.audit-meta strong { font-size: 13px; }
+.audit-time { color: var(--kp-light-muted); font-size: 11px; white-space: nowrap; }
+
 @media (max-width: 1024px) {
   .portal-sidebar { display: none; }
   .portal-main { margin-left: 0; }

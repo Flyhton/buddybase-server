@@ -78,6 +78,11 @@ export const screenTimeRules = pgTable('screen_time_rules', {
   windows: jsonb('windows').$type<TimeWindow[]>().notNull().default([{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '23:59' }]),
   chatWindows: jsonb('chat_windows').$type<TimeWindow[] | null>(),
   voiceWindows: jsonb('voice_windows').$type<TimeWindow[] | null>(),
+  pausedUntil: bigint('paused_until', { mode: 'number' }),
+  pttRequired: boolean('ptt_required').notNull().default(false),
+  blockStrangers: boolean('block_strangers').notNull().default(false),
+  dmVoiceOnly: boolean('dm_voice_only').notNull().default(false),
+  chatFilter: text('chat_filter').notNull().default('aus'),
   timezone: text('timezone').notNull().default('Europe/Berlin'),
 });
 

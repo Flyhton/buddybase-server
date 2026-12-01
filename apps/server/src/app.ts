@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
-import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema, deviceApprovalConfirmSchema, bonusGrantSchema, bonusTaskStartSchema, bonusTaskSubmitSchema, setGradeSchema } from '@kidsplace/shared';
+import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema, deviceApprovalConfirmSchema, bonusGrantSchema, bonusTaskStartSchema, bonusTaskSubmitSchema, setGradeSchema, setPauseSchema, changeChildPinSchema } from '@kidsplace/shared';
 import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, updateAvatar, type AccountRow } from './auth.js';
 import { id } from './crypto.js';
 import { config } from './config.js';
@@ -12,12 +12,14 @@ import { events } from './events.js';
 import { now } from './crypto.js';
 import { db } from './db/client.js';
 import { accountType, accounts, auditLog } from './db/schema.js';
+import { desc } from 'drizzle-orm';
+import { updateChildPin } from './auth.js';
 import { addMessage, createRoom, ensureCanUseRoom, getRoom, joinRoom, listMessages, listRooms, roomMemberIds } from './rooms.js';
 import { createVoiceToken, joinWaiting, leaveWaiting, livekitConfigured, removeVoiceParticipant, waitingCount } from './voice.js';
 import { emitVoiceWaiting } from './events.js';
 import { enforceLimits, type EnforcedSession } from './enforcement.js';
 import { notifyParents, trySendMail } from './mail.js';
-import { getRules, getUsageStatus, setRules, startSession, endSession, tickSession, getFeatureStatus } from './usage.js';
+import { getRules, getUsageStatus, setRules, setPaused, startSession, endSession, tickSession, getFeatureStatus } from './usage.js';
 import { grantBonus, startBonusTask, submitBonusTask } from './bonus.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
 import { eq } from 'drizzle-orm';
@@ -27,8 +29,8 @@ const errorCodes: Record<string, number> = {
   USER_NOT_FOUND: 404, CHILDREN_ONLY: 403, ADULT_ONLY: 403, NOT_ALLOWED: 403,
   NOT_YOUR_CHILD: 403, REJECTED: 409, ROOM_NOT_FOUND: 404,
   FRIENDSHIP_NOT_APPROVED: 403, NOT_A_MEMBER: 403, INVALID_TARGET: 403,
-  VOICE_NOT_CONFIGURED: 503, VOICE_LIMIT: 403, USAGE_LIMIT: 403,
-  CHAT_WINDOW: 403, VOICE_WINDOW: 403,
+  VOICE_NOT_CONFIGURED: 503, VOICE_LIMIT: 403, USAGE_LIMIT: 403, USAGE_PAUSED: 403,
+  CHAT_WINDOW: 403, VOICE_WINDOW: 403, CHAT_FILTERED: 403, PTT_REQUIRED: 403,
   BONUS_TASK_EXPIRED: 410, BONUS_CAP: 429,
   APPROVAL_NOT_FOUND: 404, APPROVAL_EXPIRED: 410, DEVICE_MISMATCH: 403,
   APPROVAL_LOCKED: 429, INVALID_CODE: 401, PARENT_EMAIL_MISSING: 400,
@@ -38,13 +40,17 @@ const errorCodes: Record<string, number> = {
 async function assertUsageAllowed(account: AccountRow): Promise<void> {
   if (account.accountType !== 'child') return;
   const status = await getUsageStatus(account.id);
-  if (!status.allowed) throw new Error('USAGE_LIMIT');
+  if (!status.allowed) throw new Error(status.reason === 'paused' ? 'USAGE_PAUSED' : 'USAGE_LIMIT');
 }
 
 async function assertFeatureAllowed(account: AccountRow, feature: 'chat' | 'voice'): Promise<void> {
   if (account.accountType !== 'child') return;
   const status = await getFeatureStatus(account.id, feature);
   if (!status.allowed) throw new Error(feature === 'chat' ? 'CHAT_WINDOW' : 'VOICE_WINDOW');
+}
+
+async function audit(actorId: string, action: string, target: string): Promise<void> {
+  await db.insert(auditLog).values({ id: id('aud'), actorId, action, target, createdAt: now() });
 }
 
 function fail(reply: FastifyReply, error: unknown): void {
@@ -162,6 +168,12 @@ export async function buildApp(): Promise<FastifyInstance> {
         grade: child.grade,
         online: (await cache.exists(presenceKey(child.id))) > 0,
         friendCount: friendships.filter((friendship) => friendship.status === 'approved').length,
+        voiceRoom: await (async () => {
+          const voiceRoomId = voiceSessions.get(child.id);
+          if (!voiceRoomId) return null;
+          const room = await getRoom(voiceRoomId);
+          return room?.name ?? null;
+        })(),
       });
     }
     await reply.send({
@@ -176,6 +188,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     try {
       const input = createChildSchema.parse(request.body);
       const child = await createChild(currentAccount(request), input);
+      await audit(currentAccount(request).id, 'child.created', `child:${input.displayName}`);
       await reply.code(201).send({ child: publicAccount(child) });
     } catch (error) { fail(reply, error); }
   });
@@ -199,7 +212,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
       if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
       const input = screenTimeSchema.parse(request.body);
-      await reply.send({ rules: await setRules(child.id, input), usage: await getUsageStatus(child.id) });
+      const rules = await setRules(child.id, input);
+      await audit(parent.id, 'rules.updated', `child:${child.displayName} (${input.dailyMinutes} Min/Fenster)`);
+      await reply.send({ rules, usage: await getUsageStatus(child.id) });
     } catch (error) { fail(reply, error); }
   });
 
@@ -211,6 +226,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
       const input = setGradeSchema.parse(request.body);
       await db.update(accounts).set({ grade: input.grade }).where(eq(accounts.id, child.id));
+      await audit(parent.id, 'grade.updated', `child:${child.displayName} → ${input.grade}. Klasse`);
       await reply.send({ ok: true, grade: input.grade });
     } catch (error) { fail(reply, error); }
   });
@@ -223,7 +239,74 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
       const input = bonusGrantSchema.parse(request.body);
       await grantBonus(child.id, input.minutes, 'parent', undefined, input.note);
+      await audit(parent.id, 'bonus.granted', `child:${child.displayName} +${input.minutes}min`);
       await reply.send({ ok: true, usage: await getUsageStatus(child.id) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.patch('/api/parent/children/:id/pause', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const input = setPauseSchema.parse(request.body);
+      await setPaused(child.id, input.paused);
+      if (input.paused) {
+        const roomId = voiceSessions.get(child.id);
+        if (roomId) { await removeVoiceParticipant(roomId, child.id).catch(() => {}); voiceSessions.delete(child.id); }
+      }
+      await audit(parent.id, input.paused ? 'child.paused' : 'child.resumed', `child:${child.displayName}`);
+      await reply.send({ ok: true, usage: await getUsageStatus(child.id) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/parent/family-pause', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const parent = currentAccount(request);
+      const input = setPauseSchema.parse(request.body);
+      const children = await db.select().from(accounts).where(eq(accounts.parentAccountId, parent.id));
+      for (const child of children) {
+        await setPaused(child.id, input.paused);
+        if (input.paused) {
+          const roomId = voiceSessions.get(child.id);
+          if (roomId) { await removeVoiceParticipant(roomId, child.id).catch(() => {}); voiceSessions.delete(child.id); }
+        }
+      }
+      await audit(parent.id, input.paused ? 'family.paused' : 'family.resumed', `family:${children.length} children`);
+      await reply.send({ ok: true, paused: input.paused, children: children.length });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.patch('/api/parent/children/:id/pin', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const input = changeChildPinSchema.parse(request.body);
+      await updateChildPin(child.id, input.pin);
+      await audit(parent.id, 'child.pin_changed', `child:${child.displayName}`);
+      await reply.send({ ok: true });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/parent/audit', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const parent = currentAccount(request);
+      const children = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.parentAccountId, parent.id));
+      const childIds = new Set(children.map((child) => child.id));
+      const rows = await db.select().from(auditLog).orderBy(desc(auditLog.createdAt)).limit(200);
+      const actors = new Map<string, string>();
+      for (const actorId of new Set(rows.map((row) => row.actorId))) {
+        const actor = (await db.select().from(accounts).where(eq(accounts.id, actorId)))[0];
+        if (actor) actors.set(actorId, actor.displayName);
+      }
+      const entries = rows
+        .filter((row) => childIds.has(row.actorId) || row.actorId === parent.id)
+        .slice(0, 50)
+        .map((row) => ({ id: row.id, actor: actors.get(row.actorId) ?? 'System', action: row.action, target: row.target, createdAt: row.createdAt }));
+      await reply.send({ entries });
     } catch (error) { fail(reply, error); }
   });
 
@@ -266,6 +349,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     try {
       const params = request.params as { id: string };
       await revokeTrustedDevice(currentAccount(request), params.id);
+      await audit(currentAccount(request).id, 'device.revoked', `device:${params.id}`);
       await reply.send({ ok: true });
     } catch (error) { fail(reply, error); }
   });
@@ -276,6 +360,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       const friendship = await getFriendship(friendshipId);
       if (!friendship) throw new Error('ROOM_NOT_FOUND');
       const updated = await parentDecision(friendship, currentAccount(request), true);
+      await audit(currentAccount(request).id, 'friendship.approved', `friendship:${friendshipId}`);
       await reply.send({ status: updated.status });
     } catch (error) { fail(reply, error); }
   });
@@ -286,6 +371,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       const friendship = await getFriendship(friendshipId);
       if (!friendship) throw new Error('ROOM_NOT_FOUND');
       const updated = await parentDecision(friendship, currentAccount(request), false);
+      await audit(currentAccount(request).id, 'friendship.rejected', `friendship:${friendshipId}`);
       await reply.send({ status: updated.status });
     } catch (error) { fail(reply, error); }
   });
@@ -396,12 +482,15 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!body?.roomId) throw new Error('ROOM_NOT_FOUND');
       const account = currentAccount(request);
       const room = await getRoom(body.roomId);
-      if (!room || room.type !== 'voice') throw new Error('ROOM_NOT_FOUND');
+      if (!room || (room.type !== 'voice' && room.type !== 'dm')) throw new Error('ROOM_NOT_FOUND');
       await ensureCanUseRoom(account, room.id);
       if (account.accountType === 'child') {
         const usage = await getUsageStatus(account.id);
         if (!usage.allowed) throw new Error('VOICE_LIMIT');
         await assertFeatureAllowed(account, 'voice');
+        const rules = await getRules(account.id);
+        if (rules.dmVoiceOnly && room.type !== 'dm') throw new Error('NOT_ALLOWED');
+        if (rules.pttRequired && !body.pushToTalk) throw new Error('PTT_REQUIRED');
       }
       const result = await createVoiceToken(account, room.id, {
         pushToTalk: Boolean(body.pushToTalk),
@@ -454,6 +543,10 @@ export async function buildApp(): Promise<FastifyInstance> {
       const room = await getRoom(roomId);
       if (!room) throw new Error('ROOM_NOT_FOUND');
       if (room.type === 'text') throw new Error('NOT_ALLOWED');
+      if (account.accountType === 'child') {
+        const rules = await getRules(account.id);
+        if (rules.dmVoiceOnly && room.type !== 'dm') throw new Error('NOT_ALLOWED');
+      }
 
       const members = await roomMemberIds(roomId);
       const targets = members.filter((m) => m !== account.id);

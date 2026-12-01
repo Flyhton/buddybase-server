@@ -36,6 +36,13 @@
       "when": 1796190500000,
       "tag": "0004_feature_windows_bonus",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796191000000,
+      "tag": "0005_pause_policies_filter",
+      "breakpoints": true
     }
   ]
 }

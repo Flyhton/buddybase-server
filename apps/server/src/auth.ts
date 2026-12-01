@@ -85,6 +85,12 @@ export async function updateAvatar(account: AccountRow, avatar: string): Promise
   return updated[0]!;
 }
 
+export async function updateChildPin(childId: string, pin: string): Promise<void> {
+  await db.update(accounts)
+    .set({ pinHash: hashSecret(pin) })
+    .where(eq(accounts.id, childId));
+}
+
 // Hilfsfunktion: Audit-Eintrag als Values-Objekt.
 function auditSafe(actorId: string, action: string, target: string) {
   return { id: id('aud'), actorId, action, target, createdAt: now() } as const;

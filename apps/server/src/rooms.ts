@@ -3,7 +3,7 @@ import type { MessageReplyView, MessageView, RoomView } from '@kidsplace/shared'
 import type { AccountRow } from './auth.js';
 import { getFriendship } from './friendships.js';
 import { db } from './db/client.js';
-import { accounts, friendships, messages, roomMembers, rooms } from './db/schema.js';
+import { accounts, friendships, messages, roomMembers, rooms, screenTimeRules } from './db/schema.js';
 import { emitMessage } from './events.js';
 import { id, now } from './crypto.js';
 
@@ -109,8 +109,35 @@ export async function listMessages(roomId: string, limit: number, before?: numbe
   return ordered.map((m) => toMessageView(m, m.replyToId ? replyMap.get(m.replyToId) ?? null : null));
 }
 
+const PROFANITY = [
+  'arsch', 'arschloch', 'hurensohn', 'hure', 'nutte', 'wichser', 'scheisse', 'scheiße',
+  'miststück', 'fick', 'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'spast',
+];
+
+/** Serverseitiger Chat-Filter (Stufen: aus/normal = ersetzen, streng = ablehnen). */
+function applyChatFilter(body: string, level: 'aus' | 'normal' | 'streng'): string {
+  if (level === 'aus') return body;
+  let hit = false;
+  let filtered = body;
+  for (const word of PROFANITY) {
+    const pattern = new RegExp(`\\b${word}\\b`, 'gi');
+    if (pattern.test(filtered)) {
+      hit = true;
+      filtered = filtered.replace(pattern, '●●●●');
+    }
+  }
+  if (hit && level === 'streng') throw new Error('CHAT_FILTERED');
+  return filtered;
+}
+
 export async function addMessage(account: AccountRow, roomId: string, body: string, replyToId?: string): Promise<MessageView> {
   await ensureCanUseRoom(account, roomId);
+  if (account.accountType === 'child') {
+    const [rulesRow] = await db.select({ chatFilter: screenTimeRules.chatFilter })
+      .from(screenTimeRules).where(eq(screenTimeRules.accountId, account.id));
+    const level = (rulesRow?.chatFilter as 'aus' | 'normal' | 'streng' | undefined) ?? 'aus';
+    body = applyChatFilter(body, level);
+  }
   let replyTo: MessageReplyView | null = null;
   if (replyToId) {
     const [replyRow] = await db.select().from(messages).where(and(eq(messages.id, replyToId), eq(messages.roomId, roomId))).limit(1);
