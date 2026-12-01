@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="BuddyBase Logo">
+  <defs>
+    <linearGradient id="bb-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#161c27"/>
+      <stop offset="1" stop-color="#0a0e17"/>
+    </linearGradient>
+    <linearGradient id="bb-shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#00d1ba"/>
+      <stop offset="1" stop-color="#008476"/>
+    </linearGradient>
+    <linearGradient id="bb-cyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#00d1ba"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle-Basis -->
+  <rect width="512" height="512" rx="116" fill="url(#bb-bg)"/>
+  <rect x="10" y="10" width="492" height="492" rx="108" fill="none" stroke="#232936" stroke-width="4"/>
+
+  <!-- Schutzschild -->
+  <path d="M256 82 L400 142 V282 C400 362 338 412 256 444 C174 412 112 362 112 282 V142 Z" fill="url(#bb-shield)"/>
+  <path d="M256 100 L382 152 V280 C382 350 328 394 256 424 C184 394 130 350 130 280 V152 Z" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="6"/>
+
+  <!-- Gaming-Headset (cyan) -->
+  <path d="M158 252 A98 98 0 0 1 354 252" fill="none" stroke="url(#bb-cyan)" stroke-width="20" stroke-linecap="round"/>
+  <rect x="128" y="238" width="44" height="76" rx="20" fill="#38bdf8"/>
+  <rect x="340" y="238" width="44" height="76" rx="20" fill="#38bdf8"/>
+  <path d="M150 314 C150 372 196 404 250 404" fill="none" stroke="#38bdf8" stroke-width="14" stroke-linecap="round"/>
+  <!-- Mikrofonkapsel (amber) -->
+  <rect x="226" y="390" width="52" height="30" rx="15" fill="#f59e0b"/>
+
+  <!-- Lächelnde Chatblase -->
+  <g>
+    <path d="M196 214 H316 C330 214 340 224 340 238 V288 C340 302 330 312 316 312 H246 L216 338 V312 H196 C182 312 172 302 172 288 V238 C172 224 182 214 196 214 Z" fill="#f8fafc"/>
+    <circle cx="222" cy="252" r="8" fill="#006b5f"/>
+    <circle cx="290" cy="252" r="8" fill="#006b5f"/>
+    <path d="M224 280 C236 296 276 296 288 280" fill="none" stroke="#006b5f" stroke-width="9" stroke-linecap="round"/>
+  </g>
+
+  <!-- Stern (amber) -->
+  <path d="M352 168 L360 186 L380 188 L365 201 L369 221 L352 210 L335 221 L339 201 L324 188 L344 186 Z" fill="#f59e0b"/>
+</svg>

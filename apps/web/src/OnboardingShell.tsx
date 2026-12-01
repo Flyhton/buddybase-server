@@ -16,10 +16,10 @@ export function OnboardingShell({ step, children }: { step: OnboardingStep; chil
       {/* Top Bar */}
       <header className="h-16 bg-surface-container-lowest border-b border-surface-container-highest flex items-center justify-between px-space-lg">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-primary-container flex items-center justify-center text-on-primary shadow-[0_3px_0_#005048]">
-            <span className="material-symbols-outlined text-[22px]">shield</span>
+          <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-surface-container-highest flex items-center justify-center shrink-0 shadow-sm">
+            <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Logo" className="w-full h-full object-cover" />
           </div>
-          <span className="font-headline-md text-headline-md text-on-surface">BuddyBase</span>
+          <span className="font-headline-md text-headline-md text-on-surface">Buddy<span className="text-primary">Base</span></span>
           <span className="hidden sm:block w-px h-4 bg-surface-container-highest" />
           <span className="hidden sm:block font-label-md text-label-md text-on-surface-variant">Geschützter Elternbereich</span>
         </div>

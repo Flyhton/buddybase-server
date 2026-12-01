@@ -155,11 +155,11 @@ export function App() {
           });
         }}>
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-primary-container flex items-center justify-center text-on-primary shadow-[0_3px_0_#005048]">
-              <span className="material-symbols-outlined text-[22px]">shield</span>
+            <div className="w-10 h-10 rounded-xl overflow-hidden bg-white border border-surface-container-highest flex items-center justify-center shrink-0 shadow-sm">
+              <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Logo" className="w-full h-full object-cover" />
             </div>
             <div className="flex flex-col">
-              <span className="font-headline-md text-headline-md text-on-surface leading-none">BuddyBase</span>
+              <span className="font-headline-md text-headline-md text-on-surface leading-none">Buddy<span className="text-primary">Base</span></span>
               <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
             </div>
           </div>
@@ -222,11 +222,11 @@ export function App() {
       <aside className="fixed left-0 top-0 h-full w-72 bg-surface-container-lowest shadow-bb-sidebar z-50 flex flex-col justify-between">
         <div className="flex flex-col">
           <div className="h-16 px-space-lg flex items-center gap-2.5 bg-surface-container-lowest">
-            <div className="w-9 h-9 rounded-xl bg-primary-container flex items-center justify-center text-on-primary font-headline-md text-headline-md shadow-[0_3px_0_#005048]">
-              <span className="material-symbols-outlined text-[22px]">shield</span>
+            <div className="w-9 h-9 rounded-xl overflow-hidden bg-white border border-surface-container-high flex items-center justify-center shrink-0 shadow-sm">
+              <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Logo" className="w-full h-full object-cover" />
             </div>
             <div className="flex flex-col">
-              <span className="font-headline-sm text-headline-sm text-on-surface leading-none">BuddyBase</span>
+              <span className="font-headline-sm text-headline-sm text-on-surface leading-none">Buddy<span className="text-primary">Base</span></span>
               <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
             </div>
           </div>
@@ -279,9 +279,14 @@ export function App() {
         {/* ===== Header ===== */}
         <header className="fixed top-0 left-72 right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl shadow-bb-sidebar z-40 flex items-center justify-between px-space-lg">
           <div className="flex items-center gap-space-md">
-            <div className="flex items-center gap-1.5 bg-surface-container-low px-3 py-1.5 rounded-full">
-              <span className="bb-dot bg-primary-container" />
-              <span className="font-mono-sm text-mono-sm text-on-surface-variant">{window.location.host} (SSL)</span>
+            <div className="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-full border border-surface-container-highest/70">
+              <div className="w-4 h-4 rounded-sm overflow-hidden shrink-0">
+                <img src="/assets/branding/buddybase-app-icon.svg" alt="BuddyBase Signet" className="w-full h-full object-cover" />
+              </div>
+              <span className="font-mono-sm text-mono-sm text-on-surface-variant">{window.location.host}</span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-primary-container/15 text-primary text-[10px] font-bold">
+                <span className="bb-dot bg-primary-container" /> Zero-Knowledge
+              </span>
             </div>
             {children.length > 0 && (
               <div className="hidden xl:flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container">
