@@ -9,11 +9,28 @@ const mailFrom = process.env.MAIL_FROM ?? 'info@buddy-base.de';
 const mailFromName = process.env.MAIL_FROM_NAME ?? 'BuddyBase';
 const publicUrl = process.env.PUBLIC_URL ?? 'http://localhost:5173';
 
+/** Alias-Strategie: Absender klar nach Mail-Typ getrennt (alle auf dieselbe Mailbox gealiaset). */
+export type MailSenderType = 'auth' | 'noreply' | 'info';
+const MAIL_SENDERS: Record<MailSenderType, string> = {
+  auth: `auth@${(mailFrom.split('@')[1] ?? 'buddy-base.de')}`,
+  noreply: `noreply@${(mailFrom.split('@')[1] ?? 'buddy-base.de')}`,
+  info: mailFrom,
+};
+
+/** Absender für einen Mail-Typ. Kann per Env überschrieben werden (z. B. MAIL_FROM_AUTH). */
+export function senderFor(type: MailSenderType): string {
+  if (type === 'auth' && process.env.MAIL_FROM_AUTH) return process.env.MAIL_FROM_AUTH;
+  if (type === 'noreply' && process.env.MAIL_FROM_NOREPLY) return process.env.MAIL_FROM_NOREPLY;
+  return MAIL_SENDERS[type];
+}
+
 export interface MailMessage {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  /** Alias-Absender: 'auth' für Sicherheits-Codes, 'noreply' für Infos, 'info' für Antworten. */
+  senderType?: MailSenderType;
 }
 
 /** Seriöses, DSGVO-konformes HTML-Layout für alle Eltern-Mails. */
@@ -66,7 +83,7 @@ export async function sendMail(message: MailMessage): Promise<{ skipped: boolean
     auth: { user: smtpUser, pass: smtpPassword },
   });
   await transporter.sendMail({
-    from: `${mailFromName} <${mailFrom}>`,
+    from: `${mailFromName} <${senderFor(message.senderType ?? 'info')}>`,
     to: message.to,
     subject: message.subject,
     text: message.text,
@@ -95,6 +112,7 @@ export async function notifyParents(childId: string, subject: string, text: stri
   await Promise.all(recipients.map((to) => trySendMail({
     to,
     subject,
+    senderType: 'noreply',
     text,
     html: emailLayout({
       title: subject.replace(/^BuddyBase:\s*/, ''),
@@ -103,4 +121,11 @@ export async function notifyParents(childId: string, subject: string, text: stri
   })));
 }
 
-export const mailSenderInfo = { from: mailFrom, fromName: mailFromName, publicUrl };
+export const mailSenderInfo = {
+  from: mailFrom,
+  fromName: mailFromName,
+  publicUrl,
+  auth: () => senderFor('auth'),
+  noreply: () => senderFor('noreply'),
+  info: () => senderFor('info'),
+};

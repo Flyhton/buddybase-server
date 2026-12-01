@@ -85,7 +85,7 @@ export async function createDeviceApproval(child: AccountRow, deviceId: string, 
       <p style="background:#f1f4f7;border-radius:8px;padding:12px;font-size:13px;">Gib diesen Code nur ein, wenn du den Login selbst erwartest. Wenn du das nicht warst, ignoriere diese E-Mail und <strong>ändere die PIN des Kindes</strong> im Eltern-Dashboard.</p>
     `,
   });
-  await trySendMail({ to: parent.email, subject, text, html });
+  await trySendMail({ to: parent.email, senderType: 'auth', subject, text, html });
   return { approvalId: approval.id, expiresAt: approval.expiresAt };
 }
 

@@ -196,7 +196,7 @@ export function OnboardingFlow({ email, displayName, onFinish }: { email: string
                 {cooldown > 0 ? `Code erneut senden in ${cooldown} Sekunden` : 'Code erneut senden'}
               </button>
               <p className="font-body-sm text-body-sm text-outline">
-                Tipp: Überprüfe auch deinen Spam-Ordner. Der offizielle Absender lautet <strong className="text-on-surface-variant">{mailSenderInfo.from}</strong>.
+                Tipp: Überprüfe auch deinen Spam-Ordner. Der offizielle Absender lautet <strong className="text-on-surface-variant">{mailSenderInfo.auth}</strong>.
               </p>
             </form>
           </div>
