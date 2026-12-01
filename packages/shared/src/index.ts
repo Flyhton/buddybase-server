@@ -283,6 +283,7 @@ export const WS_EVENTS = {
   presenceUpdate: 'presence:update',
   friendshipUpdate: 'friendship:update',
   usageWarning: 'usage:warning',
+  usageResumed: 'usage:resumed',
   callIncoming: 'call:incoming',
   callAccepted: 'call:accepted',
   callDeclined: 'call:declined',

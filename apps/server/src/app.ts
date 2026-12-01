@@ -257,6 +257,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         if (roomId) { await removeVoiceParticipant(roomId, child.id).catch(() => {}); voiceSessions.delete(child.id); }
       }
       await audit(parent.id, input.paused ? 'child.paused' : 'child.resumed', `child:${child.displayName}`);
+      if (!input.paused) await notifyUsageResumed(child.id);
       await reply.send({ ok: true, usage: await getUsageStatus(child.id) });
     } catch (error) { fail(reply, error); }
   });
@@ -271,6 +272,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         if (input.paused) {
           const roomId = voiceSessions.get(child.id);
           if (roomId) { await removeVoiceParticipant(roomId, child.id).catch(() => {}); voiceSessions.delete(child.id); }
+        } else {
+          await notifyUsageResumed(child.id);
         }
       }
       await audit(parent.id, input.paused ? 'family.paused' : 'family.resumed', `family:${children.length} children`);
@@ -673,6 +676,15 @@ export async function buildApp(): Promise<FastifyInstance> {
   async function broadcastPresence(accountId: string, online: boolean): Promise<void> {
     const payload = JSON.stringify({ type: WS_EVENTS.presenceUpdate, accountId, online });
     for (const { socket } of sockets.values()) if (socket.readyState === 1) socket.send(payload);
+  }
+
+  /** Informiert alle Live-Sessions eines Kindes, dass die Pause aufgehoben wurde. */
+  async function notifyUsageResumed(childId: string): Promise<void> {
+    const status = await getUsageStatus(childId);
+    const payload = JSON.stringify({ type: WS_EVENTS.usageResumed, status });
+    for (const { socket, accountId } of sockets.values()) {
+      if (accountId === childId && socket.readyState === 1) socket.send(payload);
+    }
   }
 
   events.on('presence:update', ({ accountId, online }) => void broadcastPresence(accountId, online));

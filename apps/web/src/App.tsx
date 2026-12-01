@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
-import { api, del, formatSeconds, post, put, patch } from './api';
-import { AVATARS } from '@kidsplace/shared';
+import { api, del, post, put, patch } from './api';
 import { Landing } from './Landing';
 import { AvatarSelect } from './AvatarSelect';
 
@@ -29,6 +28,21 @@ const AUDIT_LABELS: Record<string, string> = {
   'child.created': 'Kinderprofil angelegt',
 };
 
+const AUDIT_ICONS: Record<string, string> = {
+  'friendship.approved': 'how_to_reg',
+  'friendship.rejected': 'person_off',
+  'rules.updated': 'timelapse',
+  'grade.updated': 'school',
+  'bonus.granted': 'more_time',
+  'child.paused': 'pause_circle',
+  'child.resumed': 'play_circle',
+  'family.paused': 'pause_circle',
+  'family.resumed': 'play_circle',
+  'child.pin_changed': 'pin',
+  'device.revoked': 'phonelink_lock',
+  'child.created': 'person_add',
+};
+
 export function App() {
   const [account, setAccount] = useState<PublicAccount | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -39,18 +53,22 @@ export function App() {
   const [showLanding, setShowLanding] = useState(true);
   const [familyName, setFamilyName] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [newChild, setNewChild] = useState({ displayName: '', username: '', pin: '', avatar: '🦊' });
+  const [newChild, setNewChild] = useState({ displayName: '', username: '', pin: '', avatar: '🦊', grade: 4 });
   const [newRoom, setNewRoom] = useState('');
   const [newRoomType, setNewRoomType] = useState<'text' | 'voice'>('text');
   const [busy, setBusy] = useState(false);
   const [deviceCounts, setDeviceCounts] = useState<Record<string, number>>({});
   const [auditEntries, setAuditEntries] = useState<AuditEntryView[]>([]);
+  const [search, setSearch] = useState('');
+  const [familyPaused, setFamilyPaused] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const me = await api<{ account: PublicAccount }>('/auth/me');
       setAccount(me.account);
-      setOverview(await api<Overview>('/parent/overview'));
+      const data = await api<Overview>('/parent/overview');
+      setOverview(data);
+      setFamilyPaused(data.children.length > 0 && data.children.every((child) => child.rules.pausedUntil !== null));
       setError('');
     } catch {
       setAccount(null);
@@ -78,11 +96,23 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [childIds]);
 
+  const loadAudit = useCallback(async () => {
+    try {
+      const res = await api<{ entries: AuditEntryView[] }>('/parent/audit');
+      setAuditEntries(res.entries);
+    } catch {
+      /* Audit optional */
+    }
+  }, []);
+
+  useEffect(() => { if (account) void loadAudit(); }, [account, loadAudit]);
+
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await action();
       await load();
+      void loadAudit();
       setError('');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Aktion fehlgeschlagen.';
@@ -98,17 +128,6 @@ export function App() {
     }
   };
 
-  const loadAudit = useCallback(async () => {
-    try {
-      const res = await api<{ entries: AuditEntryView[] }>('/parent/audit');
-      setAuditEntries(res.entries);
-    } catch {
-      /* Audit optional */
-    }
-  }, []);
-
-  useEffect(() => { if (account) void loadAudit(); }, [account, loadAudit]);
-
   if (!account && showLanding) {
     return (
       <Landing
@@ -120,8 +139,8 @@ export function App() {
 
   if (!account) {
     return (
-      <div className="login-page">
-        <form className="card" onSubmit={(event: FormEvent) => {
+      <div className="min-h-screen grid place-items-center bg-surface p-6">
+        <form className="w-full max-w-md bg-surface-container-lowest rounded-2xl p-6 shadow-[0_4px_20px_rgba(24,28,30,0.06)] flex flex-col gap-3.5" onSubmit={(event: FormEvent) => {
           event.preventDefault();
           void run(async () => {
             const result = authMode === 'register'
@@ -131,22 +150,31 @@ export function App() {
             await load();
           });
         }}>
-          <h1>BuddyBase</h1>
-          <p className="muted">{authMode === 'register' ? 'Elternkonto erstellen' : 'Eltern-Dashboard'}</p>
-          <div className="tabs">
-            <button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => setAuthMode('login')}>Anmelden</button>
-            <button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => setAuthMode('register')}>Eltern registrieren</button>
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-primary-container flex items-center justify-center text-on-primary shadow-[0_3px_0_#005048]">
+              <span className="material-symbols-outlined text-[22px]">shield</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="font-headline-md text-headline-md text-on-surface leading-none">BuddyBase</span>
+              <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
+            </div>
           </div>
-          {error && <div className="alert">{error}</div>}
+          <div className="flex bg-surface-container-low rounded-xl p-1 gap-1">
+            <button type="button" className={`flex-1 py-2 rounded-lg font-label-sm text-label-sm transition-all ${authMode === 'login' ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`} onClick={() => setAuthMode('login')}>Anmelden</button>
+            <button type="button" className={`flex-1 py-2 rounded-lg font-label-sm text-label-sm transition-all ${authMode === 'register' ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`} onClick={() => setAuthMode('register')}>Eltern registrieren</button>
+          </div>
+          {error && <div className="p-3 rounded-xl bg-error-container text-on-error-container font-label-sm text-label-sm">{error}</div>}
           {authMode === 'register' && (
             <>
-              <label>Name der Familie<input value={familyName} onChange={(e) => setFamilyName(e.target.value)} required minLength={2} /></label>
-              <label>Dein Name<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} /></label>
+              <label className="bb-label">Name der Familie<input className="bb-input" value={familyName} onChange={(e) => setFamilyName(e.target.value)} required minLength={2} /></label>
+              <label className="bb-label">Dein Name<input className="bb-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} /></label>
             </>
           )}
-          <label>E-Mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-          <label>Passwort<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-          <button type="submit" disabled={busy}>{authMode === 'register' ? 'Familie erstellen' : 'Anmelden'}</button>
+          <label className="bb-label">E-Mail<input className="bb-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+          <label className="bb-label">Passwort<input className="bb-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
+          <button type="submit" disabled={busy} className="mt-1 w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-primary-container text-on-primary font-label-lg text-label-lg shadow-[0_3px_0_#005048] hover:bg-primary transition-all active:translate-y-[2px] active:shadow-[0_1px_0_#005048] disabled:opacity-50">
+            {authMode === 'register' ? 'Familie erstellen' : 'Anmelden'}
+          </button>
         </form>
       </div>
     );
@@ -156,217 +184,418 @@ export function App() {
   const pending = (overview?.friendships ?? []).filter((friendship) => friendship.status !== 'approved');
   const onlineCount = children.filter((child) => child.online).length;
   const deviceTotal = Object.values(deviceCounts).reduce((sum, count) => sum + count, 0);
-  const windowCount = children.reduce((sum, child) => sum + child.rules.windows.length, 0);
-  const familyPaused = children.length > 0 && children.every((child) => child.rules.pausedUntil !== null);
+  const query = search.trim().toLowerCase();
+  const visibleChildren = query ? children.filter((child) => child.displayName.toLowerCase().includes(query) || child.username.toLowerCase().includes(query)) : children;
+  const visiblePending = query ? pending.filter((friendship) => friendship.peer.displayName.toLowerCase().includes(query)) : pending;
+
+  const toggleFamilyPause = () => {
+    if (!window.confirm(familyPaused ? 'Pause für ALLE Kinder aufheben?' : 'Sprach- und Chatzugriff für ALLE Kinder jetzt sofort pausieren?')) return;
+    void run(async () => {
+      await post('/parent/family-pause', { paused: !familyPaused });
+      setFamilyPaused(!familyPaused);
+    });
+  };
+
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
 
   return (
-    <div className="portal">
-      <aside className="portal-sidebar">
-        <div className="ps-brand">
-          <div className="ps-logo">🛡</div>
-          <div className="ps-brand-meta">
-            <span className="ps-brand-name">BuddyBase</span>
-            <span className="ps-brand-sub">ELTERN-PORTAL</span>
+    <div className="min-h-screen bg-surface">
+      {/* ===== Sidebar ===== */}
+      <aside className="fixed left-0 top-0 h-full w-72 bg-surface-container-lowest shadow-bb-sidebar z-50 flex flex-col justify-between">
+        <div className="flex flex-col">
+          <div className="h-16 px-space-lg flex items-center gap-2.5 bg-surface-container-lowest">
+            <div className="w-9 h-9 rounded-xl bg-primary-container flex items-center justify-center text-on-primary font-headline-md text-headline-md shadow-[0_3px_0_#005048]">
+              <span className="material-symbols-outlined text-[22px]">shield</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="font-headline-sm text-headline-sm text-on-surface leading-none">BuddyBase</span>
+              <span className="font-mono-sm text-mono-sm text-primary font-bold">ELTERN-PORTAL</span>
+            </div>
+          </div>
+          <div className="px-space-md pt-space-md">
+            <p className="px-space-sm pb-space-xs font-label-sm text-label-sm uppercase tracking-wider text-outline">Verwaltung &amp; Schutz</p>
+            <nav className="flex flex-col gap-1">
+              <a className="flex items-center gap-2.5 px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('kpi')}>
+                <span className="material-symbols-outlined text-[20px]">grid_view</span><span>Familien-Übersicht</span>
+              </a>
+              <a className="flex items-center justify-between px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('freigaben')}>
+                <span className="flex items-center gap-2.5"><span className="material-symbols-outlined text-[20px]">how_to_reg</span><span>Freundschafts-Freigaben</span></span>
+                {pending.length > 0 && <span className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary font-label-sm text-label-sm">{pending.length} Neu</span>}
+              </a>
+              <a className="flex items-center gap-2.5 px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('zeit')}>
+                <span className="material-symbols-outlined text-[20px]">timer</span><span>Zeitlimits &amp; Regeln</span>
+              </a>
+              <a className="flex items-center gap-2.5 px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('geraete')}>
+                <span className="material-symbols-outlined text-[20px]">phonelink_lock</span><span>Geräte &amp; Sicherheit</span>
+              </a>
+            </nav>
+          </div>
+          <div className="px-space-md pt-space-lg">
+            <p className="px-space-sm pb-space-xs font-label-sm text-label-sm uppercase tracking-wider text-outline">System &amp; Konto</p>
+            <nav className="flex flex-col gap-1">
+              <a className="flex items-center gap-2.5 px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('raeume')}>
+                <span className="material-symbols-outlined text-[20px]">forum</span><span>Räume &amp; Warteräume</span>
+              </a>
+              <a className="flex items-center gap-2.5 px-space-md py-space-sm rounded-xl font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-all cursor-pointer" onClick={() => scrollTo('audit')}>
+                <span className="material-symbols-outlined text-[20px]">verified_user</span><span>Aktivitäten &amp; Konto</span>
+              </a>
+            </nav>
           </div>
         </div>
-        <div className="ps-groups">
-          <p className="ps-label">Verwaltung &amp; Schutz</p>
-          <nav>
-            <a href="#kpi" className="ps-link">▦ Familien-Übersicht</a>
-            <a href="#freigaben" className="ps-link">✓ Freundschafts-Freigaben{pending.length > 0 && <span className="ps-badge coral">{pending.length} Neu</span>}</a>
-            <a href="#zeit" className="ps-link">⏱ Zeitlimits &amp; Regeln</a>
-            <a href="#geraete" className="ps-link">🔒 Geräte &amp; Sicherheit</a>
-          </nav>
-          <p className="ps-label">System &amp; Konto</p>
-          <nav>
-            <a href="#raeume" className="ps-link"># Räume &amp; Warteräume</a>
-            <a href="#konto" className="ps-link">⚙ Konto-Einstellungen</a>
-          </nav>
-        </div>
-        <div className="ps-guarantee">
-          <div className="ps-guarantee-head">🛡 Kinderschutz-Garantie</div>
-          <p>Ende-zu-Ende geschützt: Keine Einsicht in Chat-Verläufe oder private Audiodaten. 100% datensparsam &amp; werbefrei.</p>
-          <div className="ps-guarantee-foot"><span>DSGVO Hosted</span><span className="teal">Zero-Telemetry</span></div>
+        <div className="p-space-md">
+          <div className="p-space-md rounded-xl bg-surface-container-low flex flex-col gap-space-xs">
+            <div className="flex items-center gap-1.5 text-primary">
+              <span className="material-symbols-outlined text-[18px]">verified</span>
+              <span className="font-label-md text-label-md">Kinderschutz-Garantie</span>
+            </div>
+            <p className="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">Ende-zu-Ende geschützt: Keine Einsicht in Chat-Verläufe oder private Audiodaten. 100% datensparsam &amp; werbefrei.</p>
+            <div className="pt-space-xs flex items-center justify-between text-outline">
+              <span className="font-mono-sm text-mono-sm">DSGVO Hosted</span>
+              <span className="font-mono-sm text-mono-sm text-primary">Zero-Telemetry</span>
+            </div>
+          </div>
         </div>
       </aside>
 
-      <div className="portal-main">
-        <header className="portal-header">
-          <div className="ph-left">
-            <span className="ph-pill"><i className="dot teal" /> {window.location.host} (SSL)</span>
-            <span className="ph-family">👨‍👩‍👧 {children.length} {children.length === 1 ? 'Kind' : 'Kinder'}{children.length > 0 && `: ${children.map((child) => child.displayName).join(' & ')}`}</span>
-          </div>
-          <div className="ph-right">
-            <div className="ph-user">
-              <div className="ph-user-meta">
-                <strong>{overview?.parent.displayName ?? account.displayName}</strong>
-                <span>Admin-Elternteil</span>
+      <div className="pl-72">
+        {/* ===== Header ===== */}
+        <header className="fixed top-0 left-72 right-0 h-16 bg-surface-container-lowest/90 backdrop-blur-xl shadow-bb-sidebar z-40 flex items-center justify-between px-space-lg">
+          <div className="flex items-center gap-space-md">
+            <div className="flex items-center gap-1.5 bg-surface-container-low px-3 py-1.5 rounded-full">
+              <span className="bb-dot bg-primary-container" />
+              <span className="font-mono-sm text-mono-sm text-on-surface-variant">{window.location.host} (SSL)</span>
+            </div>
+            {children.length > 0 && (
+              <div className="hidden xl:flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container">
+                <span className="material-symbols-outlined text-outline text-[18px]">family_restroom</span>
+                <span className="font-label-md text-label-md text-on-surface">{overview?.parent.displayName ?? account.displayName}s Familie</span>
+                <span className="text-outline text-label-sm font-label-sm">•</span>
+                <span className="font-body-sm text-body-sm text-on-surface-variant">{children.length} {children.length === 1 ? 'Kind' : 'Kinder'}: {children.map((child) => child.displayName).join(' & ')}</span>
               </div>
-              <div className="ph-avatar">{(overview?.parent.displayName ?? account.displayName).slice(0, 1)}</div>
-              <button title="Abmelden" onClick={() => void run(() => post('/auth/logout')).then(() => setAccount(null))}>⏻</button>
+            )}
+          </div>
+          <div className="flex items-center gap-space-md">
+            <div className="hidden md:flex items-center bg-surface-container-low rounded-xl px-3 py-1.5 w-64 gap-2">
+              <span className="material-symbols-outlined text-outline text-[18px]">search</span>
+              <input className="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-on-surface placeholder:text-outline" placeholder="Suche, Regeln, Geräte..." type="text" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+            <div className="relative flex items-center">
+              <button className="w-9 h-9 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" type="button" onClick={() => scrollTo('freigaben')}>
+                <span className="material-symbols-outlined text-[20px]">notifications</span>
+              </button>
+              {pending.length > 0 && <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-secondary-container text-on-secondary font-label-sm text-label-sm flex items-center justify-center">{pending.length}</span>}
+            </div>
+            <div className="flex items-center gap-space-sm pl-space-xs">
+              <div className="flex flex-col text-right hidden sm:flex">
+                <span className="font-label-md text-label-md text-on-surface leading-tight">{overview?.parent.displayName ?? account.displayName}</span>
+                <span className="font-mono-sm text-mono-sm text-primary font-bold">Admin-Elternteil</span>
+              </div>
+              <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-on-primary">
+                <span className="material-symbols-outlined text-[18px]">person</span>
+              </div>
+              <button className="w-8 h-8 rounded-lg flex items-center justify-center text-outline hover:bg-surface-container-low hover:text-secondary transition-all" title="Abmelden" type="button" onClick={() => void run(() => post('/auth/logout')).then(() => setAccount(null))}>
+                <span className="material-symbols-outlined text-[18px]">logout</span>
+              </button>
             </div>
           </div>
         </header>
 
-        <main className="portal-content">
-          {error && <div className="alert">{error}</div>}
+        <main className="w-full pt-16 px-space-lg bg-surface min-h-screen">
+          <div className="flex flex-col w-full pb-space-xl">
+            {error && <div className="mt-space-md p-3 rounded-xl bg-error-container text-on-error-container font-label-sm text-label-sm">{error}</div>}
 
-          <section className="welcome-banner" id="top">
-            <div className="wb-badges">
-              <span className="wb-badge">🛡 Sicherheitsstatus: Aktiv &amp; Isoliert</span>
-              <span className="wb-badge teal"><i className="dot teal pulse" /> Server: {window.location.host}</span>
-            </div>
-            <h1>Willkommen im BuddyBase Eltern-Portal, {overview?.parent.displayName ?? account.displayName}</h1>
-            <p>Verwalte Zeitbudgets, verifiziere Freundschaftsanfragen und kontrolliere autorisierte Geräte {children.length > 0 && `für ${children.map((child) => child.displayName).join(' & ')} `}zentral im Browser.</p>
-            <div className="wb-chip"><span className="teal">🔒</span> <strong>Datenschutz-Garantie:</strong> Keine Einsicht in private Text- oder Sprachinhalte. Ende-zu-Ende gesichert.</div>
-            <div className="wb-actions">
-              <button type="button" onClick={() => document.getElementById('kind-hinzufuegen')?.scrollIntoView({ behavior: 'smooth' })}>＋ Weiteres Kind hinzufügen</button>
-              <button
-                type="button"
-                className={familyPaused ? 'pause-active' : 'danger'}
-                disabled={children.length === 0}
-                onClick={() => { if (window.confirm(familyPaused ? 'Pause für ALLE Kinder aufheben?' : 'Sprach- und Chatzugriff für ALLE Kinder jetzt sofort pausieren?')) void run(() => post('/parent/family-pause', { paused: !familyPaused })); }}
-              >
-                {familyPaused ? '▶ Familie fortsetzen' : '⏸ Familien-Sofortpause'}
-              </button>
-            </div>
-          </section>
-
-          <section className="kpi-grid" id="kpi">
-            <div className="kpi-card">
-              <div className="kpi-top"><span className="kpi-label">Kinderprofile</span><span className="kpi-ico">👥</span></div>
-              <div className="kpi-value">{children.length} {children.length === 1 ? 'Profil' : 'Profile'} <span className="kpi-tag teal"><i className="dot teal" /> {onlineCount} aktiv</span></div>
-              <p className="kpi-sub">{children.map((child) => child.displayName).join(' & ') || 'Noch keine Kinderprofile'}</p>
-              <div className="kpi-foot"><span>Aktiv online</span><span>{onlineCount}</span></div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-top"><span className="kpi-label">Freigaben</span><span className="kpi-ico coral">✓</span></div>
-              <div className="kpi-value coral">{pending.length} {pending.length === 1 ? 'Prüfung' : 'Prüfungen'}</div>
-              <p className="kpi-sub">{pending.map((friendship) => friendship.peer.displayName).join(', ') || 'Keine offenen Anfragen'}</p>
-              <div className="kpi-foot"><a href="#freigaben">Jetzt prüfen →</a></div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-top"><span className="kpi-label">Heutige Spielzeit</span><span className="kpi-ico amber">⏱</span></div>
-              <div className="kpi-bars">
-                {children.slice(0, 2).map((child) => {
-                  const pct = Math.min(100, Math.round((child.usedSeconds / Math.max(1, child.rules.dailyMinutes * 60)) * 100));
-                  return (
-                    <div key={child.id}>
-                      <div className="kpi-bar-head"><span>{child.displayName}</span><span className="mono">{Math.round(child.usedSeconds / 60)} / {child.rules.dailyMinutes} Min</span></div>
-                      <div className="meter"><div style={{ width: `${pct}%` }} /></div>
-                    </div>
-                  );
-                })}
-                {children.length === 0 && <p className="kpi-sub">Keine Daten</p>}
-              </div>
-              <div className="kpi-foot"><span>Zeitfenster</span><span>{windowCount} aktiv</span></div>
-            </div>
-            <div className="kpi-card" id="geraete">
-              <div className="kpi-top"><span className="kpi-label">Geräte-Sicherheit</span><span className="kpi-ico">💻</span></div>
-              <div className="kpi-value">{deviceTotal} {deviceTotal === 1 ? 'Gerät' : 'Geräte'} <span className="kpi-tag teal">PIN-Login</span></div>
-              <p className="kpi-sub">Neue Geräte benötigen einen E-Mail-Code der Eltern.</p>
-              <div className="kpi-foot"><span>Geräte-Kopplung</span><span className="teal">Eingeschaltet</span></div>
-            </div>
-          </section>
-
-          <section className="kids-grid" id="zeit">
-            {children.map((child) => (
-              <ChildCard key={child.id} child={child} run={run} />
-            ))}
-            {children.length === 0 && (
-              <div className="panel">
-                <h3>Noch keine Kinderprofile</h3>
-                <p className="muted">Lege unten dein erstes Kinderprofil an — danach kann sich dein Kind im Kids-Client mit Benutzername + PIN anmelden.</p>
-              </div>
-            )}
-          </section>
-
-          <div className="two-col">
-            <section className="panel" id="freigaben">
-              <h3>Freundschafts-Freigaben</h3>
-              {pending.map((friendship) => (
-                <div className="friend-row" key={friendship.id}>
-                  <div>
-                    <strong>{friendship.peer.displayName}</strong>
-                    <div className="muted">Kind: {friendship.childApproved ? '✓' : '…'} · Eltern: {friendship.parentApproved ? '✓' : '…'} · {friendship.status}</div>
+            {/* ===== Welcome & Command Banner ===== */}
+            <section className="relative overflow-hidden bg-surface-container-lowest rounded-xl p-space-lg mt-space-lg mb-space-lg shadow-bb-banner">
+              <div className="absolute -right-16 -top-20 w-80 h-80 rounded-full bg-primary-container/10 pointer-events-none blur-3xl" />
+              <div className="absolute right-64 -bottom-16 w-56 h-56 rounded-full bg-secondary-container/10 pointer-events-none blur-2xl" />
+              <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-space-lg">
+                <div className="max-w-3xl">
+                  <div className="flex flex-wrap items-center gap-space-sm mb-space-xs">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low text-primary font-mono-sm text-mono-sm">
+                      <span className="material-symbols-outlined text-[16px]">verified</span>
+                      Sicherheitsstatus: Aktiv &amp; Isoliert
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm">
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse" />
+                      Server: {window.location.host}
+                    </span>
                   </div>
-                  <div className="row-actions">
-                    <button disabled={busy} onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/approve`))}>Freigeben</button>
-                    <button className="secondary" disabled={busy} onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/reject`))}>Ablehnen</button>
+                  <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">
+                    Willkommen im BuddyBase Eltern-Portal, {overview?.parent.displayName ?? account.displayName}
+                  </h1>
+                  <p className="font-body-md text-body-md text-on-surface-variant mt-space-xs leading-relaxed">
+                    Verwalte Zeitbudgets, verifiziere Freundschaftsanfragen und kontrolliere autorisierte Geräte{children.length > 0 ? ` für ${children.map((child) => child.displayName).join(' & ')}` : ''} zentral im Browser.
+                  </p>
+                  <div className="mt-space-md inline-flex items-center gap-space-xs px-space-md py-1.5 rounded-xl bg-surface-container-low text-on-surface-variant font-label-md text-label-md">
+                    <span className="material-symbols-outlined text-primary text-[18px]">lock</span>
+                    <span className="text-on-surface font-bold">Datenschutz-Garantie:</span>
+                    <span>Keine Einsicht in private Text- oder Sprachinhalte. E2E gesichert.</span>
                   </div>
                 </div>
-              ))}
-              {pending.length === 0 && <p className="muted">Keine offenen Anfragen. Neue Anfragen erscheinen hier, sobald beide Kinder zugestimmt haben.</p>}
-            </section>
-
-            <section className="panel" id="kind-hinzufuegen">
-              <h3>Kind hinzufügen</h3>
-              <form className="stack" onSubmit={(event: FormEvent) => {
-                event.preventDefault();
-                void run(() => post('/parent/children', newChild));
-                setNewChild({ displayName: '', username: '', pin: '', avatar: '🦊' });
-              }}>
-                <label>Name<input value={newChild.displayName} onChange={(e) => setNewChild({ ...newChild, displayName: e.target.value })} required /></label>
-                <label>Benutzername<input value={newChild.username} onChange={(e) => setNewChild({ ...newChild, username: e.target.value })} required /></label>
-                <label>PIN<input value={newChild.pin} onChange={(e) => setNewChild({ ...newChild, pin: e.target.value })} required pattern="\d{4,10}" /></label>
-                <label>Avatar
-                  <AvatarSelect value={newChild.avatar} onSelect={(avatar) => setNewChild({ ...newChild, avatar })} />
-                </label>
-                <button type="submit" disabled={busy}>Kind anlegen</button>
-              </form>
-            </section>
-          </div>
-
-          <div className="two-col">
-            <section className="panel" id="raeume">
-              <h3>Räume &amp; Warteräume</h3>
-              {overview?.rooms.map((room) => (
-                <div className="room-row" key={room.id}>
-                  <strong>{room.type === 'voice' ? '🔊' : '#'} {room.name}</strong>
-                  <span className="muted">{room.type} · {room.memberCount} Mitglieder</span>
+                <div className="flex flex-wrap items-center gap-space-sm">
+                  <button className="inline-flex items-center gap-2 px-space-md py-2.5 rounded-xl bg-surface-container-low text-on-surface font-label-md text-label-md hover:bg-surface-container transition-all active:scale-[0.98]" type="button" onClick={() => scrollTo('kind-hinzufuegen')}>
+                    <span className="material-symbols-outlined text-primary text-[20px]">person_add</span>
+                    <span>+ Weiteres Kind hinzufügen</span>
+                  </button>
+                  <button className={`relative inline-flex items-center gap-2 px-space-md py-2.5 rounded-xl font-label-md text-label-md transition-all active:translate-y-[2px] ${familyPaused ? 'bg-tertiary-container text-on-tertiary-container shadow-[0_3px_0_#5b4300] hover:bg-tertiary-fixed' : 'bg-secondary-container text-on-secondary shadow-[0_3px_0_#8c1712] hover:bg-secondary'}`} type="button" disabled={children.length === 0} onClick={toggleFamilyPause}>
+                    <span className="material-symbols-outlined text-[20px]">{familyPaused ? 'play_circle' : 'pause_circle'}</span>
+                    <span>{familyPaused ? 'Pause aktiv – Fortsetzen' : 'Familien-Sofortpause'}</span>
+                  </button>
                 </div>
-              ))}
-              <form className="stack" onSubmit={(event: FormEvent) => {
-                event.preventDefault();
-                void run(() => post('/rooms', { name: newRoom, type: newRoomType }));
-                setNewRoom('');
-              }}>
-                <label>Neuer Raum<input value={newRoom} onChange={(e) => setNewRoom(e.target.value)} required /></label>
-                <label>Typ
-                  <select value={newRoomType} onChange={(e) => setNewRoomType(e.target.value as 'text' | 'voice')}>
-                    <option value="text">Text</option>
-                    <option value="voice">Voice</option>
-                  </select>
-                </label>
-                <button type="submit" disabled={busy}>Raum erstellen</button>
-              </form>
+              </div>
             </section>
 
-            <section className="panel audit-panel" id="audit">
-              <h3>🕘 Kürzliche Aktivitäten</h3>
-              {auditEntries.map((entry) => (
-                <div className="audit-row" key={entry.id}>
-                  <span className={`audit-ico ${entry.action.includes('paused') ? 'coral' : entry.action.includes('bonus') ? 'amber' : ''}`}>
-                    {entry.action.includes('friendship') ? '🤝' : entry.action.includes('rules') ? '⏱' : entry.action.includes('bonus') ? '🎁' : entry.action.includes('device') ? '🔒' : entry.action.includes('paused') || entry.action.includes('family') ? '⏸' : entry.action.includes('pin') ? '🔑' : entry.action.includes('grade') ? '🎓' : '•'}
+            {/* ===== Metric KPI Row ===== */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md mb-space-lg" id="kpi">
+              <div className="bg-surface-container-lowest p-space-md rounded-xl flex flex-col justify-between shadow-bb-card hover:shadow-md transition-shadow">
+                <div className="flex items-center justify-between text-outline mb-space-xs">
+                  <span className="font-label-sm text-label-sm uppercase tracking-wider">Kinderprofile</span>
+                  <span className="w-8 h-8 rounded-lg bg-surface-container-low flex items-center justify-center text-primary">
+                    <span className="material-symbols-outlined text-[20px]">diversity_1</span>
                   </span>
-                  <div className="audit-meta">
-                    <strong>{AUDIT_LABELS[entry.action] ?? entry.action}</strong>
-                    <span className="muted">{entry.actor} · {entry.target}</span>
-                  </div>
-                  <span className="mono audit-time">{new Date(entry.createdAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
                 </div>
-              ))}
-              {auditEntries.length === 0 && <p className="muted">Noch keine Aktivitäten. Aktionen wie Freigaben, Regeländerungen und Bonus erscheinen hier revisionssicher.</p>}
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-headline-md text-headline-md text-on-surface">{children.length} {children.length === 1 ? 'Profil' : 'Profile'}</span>
+                    <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary">
+                      <span className="bb-dot bg-primary-container" /> {onlineCount} aktiv
+                    </span>
+                  </div>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">{children.map((child) => `${child.displayName} (${child.grade}.)`).join(' & ') || 'Noch keine Kinderprofile'}</p>
+                </div>
+                <div className="mt-space-md pt-space-xs flex items-center justify-between font-mono-sm text-mono-sm text-outline">
+                  <span>Ruhemodus</span>
+                  <span className="text-on-surface">{children.filter((child) => child.rules.pausedUntil !== null).length}</span>
+                </div>
+              </div>
+
+              <div className="bg-surface-container-lowest p-space-md rounded-xl flex flex-col justify-between shadow-bb-card hover:shadow-md transition-shadow">
+                <div className="flex items-center justify-between text-outline mb-space-xs">
+                  <span className="font-label-sm text-label-sm uppercase tracking-wider">Freigaben</span>
+                  <span className="w-8 h-8 rounded-lg bg-secondary-fixed flex items-center justify-center text-secondary">
+                    <span className="material-symbols-outlined text-[20px]">person_check</span>
+                  </span>
+                </div>
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-headline-md text-headline-md text-secondary">{pending.length} {pending.length === 1 ? 'Prüfung' : 'Prüfungen'}</span>
+                    {pending.length > 0 && <span className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary font-label-sm text-label-sm">Neu</span>}
+                  </div>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-1 line-clamp-1">{pending.map((friendship) => friendship.peer.displayName).join(' & ') || 'Keine offenen Anfragen'}</p>
+                </div>
+                <div className="mt-space-md pt-space-xs flex items-center justify-between">
+                  <a className="font-label-md text-label-md text-secondary hover:text-on-secondary-fixed-variant flex items-center gap-1 transition-colors cursor-pointer" onClick={() => scrollTo('freigaben')}>
+                    <span>Jetzt prüfen</span>
+                    <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                  </a>
+                </div>
+              </div>
+
+              <div className="bg-surface-container-lowest p-space-md rounded-xl flex flex-col justify-between shadow-bb-card hover:shadow-md transition-shadow">
+                <div className="flex items-center justify-between text-outline mb-space-xs">
+                  <span className="font-label-sm text-label-sm uppercase tracking-wider">Heutige Spielzeit</span>
+                  <span className="w-8 h-8 rounded-lg bg-surface-container-low flex items-center justify-center text-tertiary">
+                    <span className="material-symbols-outlined text-[20px]">timelapse</span>
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {children.slice(0, 2).map((child) => {
+                    const pct = Math.min(100, Math.round((child.usedSeconds / Math.max(1, child.rules.dailyMinutes * 60 + child.bonusSecondsToday)) * 100));
+                    return (
+                      <div key={child.id}>
+                        <div className="flex justify-between font-label-sm text-label-sm mb-1">
+                          <span className="text-on-surface">{child.displayName}</span>
+                          <span className={`font-mono-sm text-mono-sm font-bold ${pct >= 100 ? 'text-tertiary' : 'text-primary'}`}>{Math.round(child.usedSeconds / 60)} / {child.rules.dailyMinutes} Min</span>
+                        </div>
+                        <div className="bb-meter h-2"><div className={pct >= 100 ? 'bg-tertiary-container' : 'bg-primary-container'} style={{ width: `${pct}%` }} /></div>
+                      </div>
+                    );
+                  })}
+                  {children.length === 0 && <p className="font-body-sm text-body-sm text-on-surface-variant">Keine Daten</p>}
+                </div>
+                <div className="mt-space-xs pt-space-xs flex items-center justify-between font-mono-sm text-mono-sm text-outline">
+                  <span>Zeitfenster</span>
+                  <span className="text-tertiary font-bold">{children.reduce((sum, child) => sum + child.rules.windows.length, 0)} aktiv</span>
+                </div>
+              </div>
+
+              <div className="bg-surface-container-lowest p-space-md rounded-xl flex flex-col justify-between shadow-bb-card hover:shadow-md transition-shadow" id="geraete">
+                <div className="flex items-center justify-between text-outline mb-space-xs">
+                  <span className="font-label-sm text-label-sm uppercase tracking-wider">Geräte-Sicherheit</span>
+                  <span className="w-8 h-8 rounded-lg bg-surface-container-low flex items-center justify-center text-primary">
+                    <span className="material-symbols-outlined text-[20px]">devices</span>
+                  </span>
+                </div>
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-headline-md text-headline-md text-on-surface">{deviceTotal} {deviceTotal === 1 ? 'Gerät' : 'Geräte'}</span>
+                    <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary">
+                      <span className="bb-dot bg-primary-container" /> PIN-Login
+                    </span>
+                  </div>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">Neue Geräte benötigen den E-Mail-Code der Eltern.</p>
+                </div>
+                <div className="mt-space-md pt-space-xs flex items-center justify-between font-mono-sm text-mono-sm text-outline">
+                  <span>Geräte-Kopplung</span>
+                  <span className="text-primary font-bold">Eingeschaltet</span>
+                </div>
+              </div>
             </section>
 
-            <section className="panel trust-panel" id="konto">
-              <h3>Privatsphäre &amp; Vertrauen</h3>
-              <p className="muted">BuddyBase nutzt serverseitige Sicherheitsregeln, um unerwünschte Kontakte zu unterbinden — ohne dass du private Chats oder Sprachnachrichten einsehen musst.</p>
-              <div className="trust-row"><span className="teal">✓</span><div><strong>Zero-Knowledge Sprachräume</strong><span>Voice läuft verschlüsselt und wird nicht gespeichert.</span></div></div>
-              <div className="trust-row"><span className="teal">✓</span><div><strong>Keine Werbetracker, keine Analytics</strong><span>100% werbefrei und konform mit EU-Richtlinien für Minderjährige.</span></div></div>
-              <div className="account-actions">
-                <button type="button" onClick={() => void load()}>Daten aktualisieren</button>
-                <button type="button" className="secondary" onClick={() => void run(() => post('/auth/logout')).then(() => setAccount(null))}>Abmelden</button>
+            {/* ===== Kids Profiles Split Grid ===== */}
+            <section className="grid grid-cols-1 lg:grid-cols-2 gap-space-lg mb-space-lg" id="zeit">
+              {visibleChildren.map((child) => (
+                <ChildCard key={child.id} child={child} run={run} busy={busy} />
+              ))}
+              {children.length === 0 && (
+                <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-card-lg flex flex-col gap-2">
+                  <h3 className="font-headline-sm text-headline-sm text-on-surface">Noch keine Kinderprofile</h3>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant">Lege unten dein erstes Kinderprofil an — danach kann sich dein Kind im Kids-Client mit Benutzername + PIN anmelden.</p>
+                </div>
+              )}
+              {visibleChildren.length === 0 && children.length > 0 && (
+                <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-card-lg"><p className="font-body-sm text-body-sm text-on-surface-variant">Keine Treffer für „{search}“.</p></div>
+              )}
+            </section>
+
+            {/* ===== Freigaben + Kind hinzufügen ===== */}
+            <section className="grid grid-cols-1 lg:grid-cols-2 gap-space-lg mb-space-lg">
+              <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-audit flex flex-col" id="freigaben">
+                <div className="flex items-center gap-1.5 mb-space-md text-primary">
+                  <span className="material-symbols-outlined text-[24px]">how_to_reg</span>
+                  <h3 className="font-headline-sm text-headline-sm text-on-surface">Freundschafts-Freigaben</h3>
+                </div>
+                {visiblePending.map((friendship) => (
+                  <div key={friendship.id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between gap-space-sm mb-2">
+                    <div>
+                      <p className="font-label-md text-label-md text-on-surface">{friendship.peer.displayName}</p>
+                      <p className="font-body-sm text-body-sm text-on-surface-variant">Kind: {friendship.childApproved ? '✓' : '…'} · Eltern: {friendship.parentApproved ? '✓' : '…'} · {friendship.status}</p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button disabled={busy} className="px-3 py-2 rounded-xl bg-primary text-on-primary font-label-sm text-label-sm shadow-[0_3px_0_#003f38] hover:bg-primary-container transition-all active:translate-y-[2px]" onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/approve`))}>Freigeben</button>
+                      <button disabled={busy} className="px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant font-label-sm text-label-sm hover:bg-surface-container-high transition-all" onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/reject`))}>Ablehnen</button>
+                    </div>
+                  </div>
+                ))}
+                {pending.length === 0 && <p className="font-body-sm text-body-sm text-on-surface-variant">Keine offenen Anfragen. Neue Anfragen erscheinen hier, sobald beide Kinder zugestimmt haben.</p>}
+              </div>
+
+              <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-audit flex flex-col" id="kind-hinzufuegen">
+                <div className="flex items-center gap-1.5 mb-space-md text-primary">
+                  <span className="material-symbols-outlined text-[24px]">person_add</span>
+                  <h3 className="font-headline-sm text-headline-sm text-on-surface">Kind hinzufügen</h3>
+                </div>
+                <form className="flex flex-col gap-3" onSubmit={(event: FormEvent) => {
+                  event.preventDefault();
+                  void run(() => post('/parent/children', newChild));
+                  setNewChild({ displayName: '', username: '', pin: '', avatar: '🦊', grade: 4 });
+                }}>
+                  <label className="bb-label">Name<input className="bb-input" value={newChild.displayName} onChange={(e) => setNewChild({ ...newChild, displayName: e.target.value })} required /></label>
+                  <label className="bb-label">Benutzername<input className="bb-input" value={newChild.username} onChange={(e) => setNewChild({ ...newChild, username: e.target.value })} required /></label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="bb-label">PIN<input className="bb-input" value={newChild.pin} onChange={(e) => setNewChild({ ...newChild, pin: e.target.value })} required pattern="\d{4,10}" /></label>
+                    <label className="bb-label">Klassenstufe
+                      <select className="bb-input" value={newChild.grade} onChange={(e) => setNewChild({ ...newChild, grade: Number(e.target.value) })}>
+                        {Array.from({ length: 13 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}. Klasse</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="bb-label">Avatar
+                    <AvatarSelect value={newChild.avatar} onSelect={(avatar) => setNewChild({ ...newChild, avatar })} />
+                  </label>
+                  <button type="submit" disabled={busy} className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-primary-container text-on-primary font-label-lg text-label-lg shadow-[0_3px_0_#005048] hover:bg-primary transition-all active:translate-y-[2px] active:shadow-[0_1px_0_#005048] disabled:opacity-50">Kind anlegen</button>
+                </form>
+              </div>
+            </section>
+
+            {/* ===== Räume + Audit ===== */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg mb-space-lg">
+              <div className="lg:col-span-7 bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-audit flex flex-col" id="audit">
+                <div className="flex items-center gap-1.5 mb-space-md text-primary">
+                  <span className="material-symbols-outlined text-[24px]">history</span>
+                  <h3 className="font-headline-sm text-headline-sm text-on-surface">Kürzliche Aktivitäten</h3>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {auditEntries.map((entry) => (
+                    <div key={entry.id} className="p-space-sm rounded-xl bg-surface-container-low flex items-start justify-between gap-space-sm">
+                      <div className="flex items-start gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center shrink-0 mt-0.5">
+                          <span className="material-symbols-outlined text-[18px]">{AUDIT_ICONS[entry.action] ?? 'circle'}</span>
+                        </div>
+                        <div>
+                          <p className="font-label-md text-label-md text-on-surface">{AUDIT_LABELS[entry.action] ?? entry.action}</p>
+                          <p className="font-body-sm text-body-sm text-on-surface-variant">{entry.actor} · {entry.target}</p>
+                        </div>
+                      </div>
+                      <span className="font-mono-sm text-mono-sm text-outline shrink-0">{new Date(entry.createdAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                  ))}
+                  {auditEntries.length === 0 && <p className="font-body-sm text-body-sm text-on-surface-variant">Noch keine Aktivitäten. Aktionen wie Freigaben, Regeländerungen und Bonus erscheinen hier revisionssicher.</p>}
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 flex flex-col gap-space-lg">
+                <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-audit flex flex-col" id="raeume">
+                  <div className="flex items-center gap-1.5 mb-space-md text-primary">
+                    <span className="material-symbols-outlined text-[24px]">forum</span>
+                    <h3 className="font-headline-sm text-headline-sm text-on-surface">Räume &amp; Warteräume</h3>
+                  </div>
+                  {overview?.rooms.map((room) => (
+                    <div key={room.id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between mb-2">
+                      <span className="font-label-md text-label-md text-on-surface">{room.type === 'voice' ? '🔊' : '#'} {room.name}</span>
+                      <span className="font-mono-sm text-mono-sm text-outline">{room.type} · {room.memberCount} Mitglieder</span>
+                    </div>
+                  ))}
+                  <form className="flex flex-col gap-2 mt-2" onSubmit={(event: FormEvent) => {
+                    event.preventDefault();
+                    void run(() => post('/rooms', { name: newRoom, type: newRoomType }));
+                    setNewRoom('');
+                  }}>
+                    <input className="bb-input" placeholder="Neuer Raum" value={newRoom} onChange={(e) => setNewRoom(e.target.value)} required />
+                    <div className="flex gap-2">
+                      <select className="bb-input flex-1" value={newRoomType} onChange={(e) => setNewRoomType(e.target.value as 'text' | 'voice')}>
+                        <option value="text">Text</option>
+                        <option value="voice">Voice</option>
+                      </select>
+                      <button type="submit" disabled={busy} className="px-4 rounded-xl bg-primary-container text-on-primary font-label-sm text-label-sm shadow-[0_3px_0_#005048] hover:bg-primary transition-all active:translate-y-[2px]">Erstellen</button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-audit flex flex-col" id="trust">
+                  <div className="flex items-center gap-1.5 mb-space-sm text-primary">
+                    <span className="material-symbols-outlined text-[24px]">verified_user</span>
+                    <h3 className="font-headline-sm text-headline-sm text-on-surface">Privatsphäre &amp; Vertrauen</h3>
+                  </div>
+                  <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed mb-space-md">
+                    BuddyBase nutzt serverseitige Sicherheitsregeln, um unerwünschte Kontakte physikalisch zu unterbinden – ohne dass du als Elternteil private Chats oder Sprachnachrichten abhören musst.
+                  </p>
+                  <div className="flex flex-col gap-2 mb-space-md">
+                    <div className="flex items-start gap-2">
+                      <span className="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">check_circle</span>
+                      <div className="flex flex-col">
+                        <span className="font-label-md text-label-md text-on-surface">Zero-Knowledge Sprachräume</span>
+                        <span className="font-body-sm text-body-sm text-on-surface-variant">Sprachdaten laufen verschlüsselt und werden nie gespeichert.</span>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">check_circle</span>
+                      <div className="flex flex-col">
+                        <span className="font-label-md text-label-md text-on-surface">Keine Werbetracker, keine Analytics</span>
+                        <span className="font-body-sm text-body-sm text-on-surface-variant">100% werbefrei und konform mit den strengsten EU-Richtlinien für Minderjährige.</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-space-md rounded-xl bg-surface-container-low flex items-center justify-between mt-auto">
+                    <div className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-primary text-[20px]">assignment_turned_in</span>
+                      <span className="font-label-md text-label-md text-on-surface">Konto</span>
+                    </div>
+                    <button className="font-label-md text-label-md text-secondary hover:text-on-secondary-fixed-variant flex items-center gap-1" type="button" onClick={() => void run(() => post('/auth/logout')).then(() => setAccount(null))}>
+                      Abmelden <span className="material-symbols-outlined text-[16px]">logout</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
           </div>
@@ -376,7 +605,7 @@ export function App() {
   );
 }
 
-function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Promise<unknown>) => Promise<void> }) {
+function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: () => Promise<unknown>) => Promise<void>; busy: boolean }) {
   const [minutes, setMinutes] = useState(child.rules.dailyMinutes);
   const [windows, setWindows] = useState<TimeWindow[]>(child.rules.windows);
   const [chatWindows, setChatWindows] = useState<TimeWindow[]>(child.rules.chatWindows ?? []);
@@ -403,15 +632,10 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
     if (open) void loadDevices().catch(() => {});
   }, [open, loadDevices]);
 
-  const limitSeconds = (child.rules.dailyMinutes * 60) + child.bonusSecondsToday;
+  const limitSeconds = child.rules.dailyMinutes * 60 + child.bonusSecondsToday;
   const pct = Math.min(100, Math.round((child.usedSeconds / Math.max(1, limitSeconds)) * 100));
   const remaining = Math.max(0, Math.round((limitSeconds - child.usedSeconds) / 60));
-  const windowText = child.rules.windows.length > 0
-    ? child.rules.windows.map((w) => `${w.start}–${w.end}`).join(', ')
-    : 'keine Fenster gesetzt';
-  const featureText = (override: boolean, list: TimeWindow[], label: string) =>
-    override && list.length > 0 ? list.map((w) => `${w.start}–${w.end}`).join(', ') : `wie App (${windowText})`;
-
+  const windowText = child.rules.windows.length > 0 ? child.rules.windows.map((w) => `${w.start}–${w.end}`).join(', ') : 'rund um die Uhr';
   const saveAll = () => void run(async () => {
     await put(`/parent/children/${child.id}/screen-time`, {
       dailyMinutes: minutes,
@@ -429,141 +653,248 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
     }
   });
 
-  const togglePause = () => void run(() => post(`/parent/children/${child.id}/pause`, { paused: !paused }));
-
-  const changePin = () => void run(async () => {
-    await patch(`/parent/children/${child.id}/pin`, { pin: newPin });
-    setNewPin('');
-  });
-
-  const grantBonus = () => void run(async () => {
-    await post(`/parent/children/${child.id}/bonus`, { minutes: bonusMinutes });
-  });
-
   const windowEditor = (list: TimeWindow[], setList: (value: TimeWindow[]) => void) => (
-    <>
-      {list.length === 0 && <p className="muted">Kein Fenster gesetzt.</p>}
+    <div className="flex flex-col gap-2">
+      {list.length === 0 && <p className="font-body-sm text-body-sm text-outline">Kein Fenster gesetzt.</p>}
       {list.map((window, index) => (
-        <div className="window" key={index}>
-          <div className="days">
+        <div key={index} className="flex items-center gap-2 flex-wrap bg-surface-container-low rounded-xl p-2">
+          <div className="flex gap-1">
             {DAYS.map((label, day) => (
-              <button key={day} className={window.days.includes(day) ? 'day active' : 'day'} onClick={() =>
+              <button key={day} type="button" className={`w-8 h-8 rounded-lg font-label-sm text-[11px] transition-all ${window.days.includes(day) ? 'bg-primary-container text-on-primary' : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest'}`} onClick={() =>
                 setList(list.map((w, i) => i === index
                   ? { ...w, days: w.days.includes(day) ? w.days.filter((d) => d !== day) : [...w.days, day] }
                   : w))
               }>{label}</button>
             ))}
           </div>
-          <input type="time" value={window.start} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, start: e.target.value } : w))} />
-          <input type="time" value={window.end} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, end: e.target.value } : w))} />
-          <button className="secondary" onClick={() => setList(list.filter((_, i) => i !== index))}>✕</button>
+          <input className="bb-input w-28" type="time" value={window.start} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, start: e.target.value } : w))} />
+          <input className="bb-input w-28" type="time" value={window.end} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, end: e.target.value } : w))} />
+          <button type="button" className="w-8 h-8 rounded-lg bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest" onClick={() => setList(list.filter((_, i) => i !== index))}>✕</button>
         </div>
       ))}
-      <button className="secondary" onClick={() => setList([...list, { days: [0, 1, 2, 3, 4, 5, 6], start: '16:00', end: '20:00' }])}>Fenster hinzufügen</button>
-    </>
+      <button type="button" className="self-start px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant font-label-sm text-label-sm hover:bg-surface-container-high transition-all" onClick={() => setList([...list, { days: [0, 1, 2, 3, 4, 5, 6], start: '16:00', end: '20:00' }])}>+ Fenster</button>
+    </div>
   );
 
   return (
-    <div className="kid-card">
-      <div className="kc-head">
-        <div className="kc-avatar">{child.avatar || child.displayName.slice(0, 1)}<i className={`dot ${paused ? 'amber' : child.online ? 'teal' : ''}`} /></div>
-        <div className="kc-id">
-          <h2>{child.displayName} <span className="tag">{child.grade}. Klasse</span></h2>
-          <span className="muted mono">@{child.username}</span>
+    <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-bb-card-lg flex flex-col justify-between">
+      <div>
+        {/* Profile Header */}
+        <div className="flex items-start justify-between gap-space-md mb-space-md">
+          <div className="flex items-center gap-space-md">
+            <div className="relative">
+              <div className="w-16 h-16 rounded-2xl bg-primary-container/20 flex items-center justify-center text-[30px] overflow-hidden shadow-inner">
+                {child.avatar || child.displayName.slice(0, 1)}
+              </div>
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-surface-container-lowest flex items-center justify-center shadow">
+                <span className={`w-3 h-3 rounded-full ${paused ? 'bg-tertiary' : child.online ? 'bg-primary-container animate-pulse' : 'bg-surface-container-highest'}`} />
+              </span>
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="font-headline-md text-headline-md text-on-surface">{child.displayName}</h2>
+                <span className="font-mono-sm text-mono-sm px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-bold">{child.grade}. Klasse</span>
+              </div>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">Konto: @{child.username}</p>
+            </div>
+          </div>
+          {paused ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-label-md text-label-md">
+              <span className="w-2.5 h-2.5 rounded-full bg-tertiary" /> Ruhemodus
+            </span>
+          ) : child.voiceRoom ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container/15 text-primary font-label-md text-label-md">
+              <span className="w-2.5 h-2.5 rounded-full bg-primary-container animate-pulse" /> Im Voice: {child.voiceRoom}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-label-md text-label-md">
+              <span className="w-2.5 h-2.5 rounded-full bg-surface-container-highest" /> {child.online ? 'Online' : 'Offline'}
+            </span>
+          )}
         </div>
-        {paused ? (
-          <span className="kc-status paused">⏸ Ruhemodus (Eltern-Pause)</span>
-        ) : child.voiceRoom ? (
-          <span className="kc-status teal">🔊 Im Voice: {child.voiceRoom}</span>
-        ) : (
-          <span className={`kc-status ${child.online ? 'teal' : ''}`}><i className={`dot ${child.online ? 'teal pulse' : ''}`} /> {child.online ? 'online' : 'offline'}</span>
+
+        {/* Session / Status Box */}
+        <div className="bg-surface-container-low rounded-xl p-space-md mb-space-md">
+          <div className="flex items-center justify-between mb-space-xs font-label-sm text-label-sm">
+            <span className="text-on-surface-variant uppercase tracking-wider">{paused ? 'Status & Gerät' : 'Aktuelle Base-Session'}</span>
+            <span className={paused || !child.online ? 'text-outline font-mono-sm text-mono-sm' : 'text-primary font-mono-sm text-mono-sm'}>{paused ? 'Ruhemodus aktiv' : child.online ? 'verbunden' : 'zuletzt gesehen'}</span>
+          </div>
+          <p className="font-body-sm text-body-sm text-on-surface">
+            {paused
+              ? 'Chat & Voice sind durch die Eltern-Pause gesperrt.'
+              : child.voiceRoom
+                ? <span>Im Voice-Raum <strong className="font-bold">{child.voiceRoom}</strong> — nur freigegebene Buddies dabei.</span>
+                : child.online
+                  ? <span>Aktiv — {child.friendCount} bestätigte {child.friendCount === 1 ? 'Buddy' : 'Buddies'}.</span>
+                  : <span>Client ist offline. Zeitregeln gelten automatisch beim nächsten Start.</span>}
+          </p>
+        </div>
+
+        {/* Time Budget Meter */}
+        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm mb-space-md border border-surface-container-highest/50">
+          <div className="flex items-center justify-between mb-space-xs">
+            <span className="font-label-md text-label-md text-on-surface">Tägliches Zeitbudget</span>
+            <span className={`font-mono-md text-mono-md font-bold ${pct >= 100 ? 'text-tertiary' : 'text-primary'}`}>{Math.round(child.usedSeconds / 60)}m / {child.rules.dailyMinutes}m{child.bonusSecondsToday > 0 ? ` + ${Math.round(child.bonusSecondsToday / 60)}m Bonus` : ''}</span>
+          </div>
+          <div className="w-full h-3 rounded-full bg-surface-container overflow-hidden p-0.5">
+            <div className={`h-full rounded-full transition-all duration-500 ${pct >= 100 ? 'bg-tertiary' : 'bg-primary-container'}`} style={{ width: `${pct}%` }} />
+          </div>
+          <div className="flex items-center justify-between mt-2 font-body-sm text-body-sm text-on-surface-variant">
+            <span>Noch <strong className="text-on-surface font-mono-sm text-mono-sm">{remaining} Minuten</strong> verfügbar</span>
+            <span>Bonus heute: <strong className="text-on-surface font-mono-sm text-mono-sm">{Math.round(child.bonusSecondsToday / 60)} Min</strong></span>
+          </div>
+        </div>
+
+        {/* Security Rules Chips */}
+        <div className="mb-space-md">
+          <span className="font-label-sm text-label-sm uppercase tracking-wider text-outline block mb-space-xs">Aktive Sicherheitsregeln</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">schedule</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">App-Fenster</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{windowText}</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">mic</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">PTT-Pflicht</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{pttRequired ? 'Aktiv' : 'Aus'}</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">person_off</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">Fremde Anfragen</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{blockStrangers ? 'Blockiert' : 'Erlaubt'}</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">meeting_room</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">Voice</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{dmVoiceOnly ? 'Nur 1:1' : 'Räume erlaubt'}</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">visibility</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">Chat-Filter</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{chatFilter === 'aus' ? 'Aus' : chatFilter === 'normal' ? 'Normal' : 'Streng'}</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-surface-container-low flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[18px]">lock_clock</span>
+              <div className="flex flex-col">
+                <span className="font-label-sm text-label-sm text-on-surface leading-tight">Chat/Voice-Fenster</span>
+                <span className="font-mono-sm text-mono-sm text-primary">{chatOverride || voiceOverride ? 'Eigene' : 'Wie App'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {open && (
+          <div className="flex flex-col gap-3 bg-surface-container-low rounded-xl p-space-md mb-space-md">
+            <div className="font-label-sm text-label-sm uppercase tracking-wider text-outline">Regeln anpassen</div>
+            <label className="bb-label">Avatar
+              <AvatarSelect value={child.avatar} onSelect={(avatar) => void run(() => patch(`/parent/children/${child.id}/avatar`, { avatar }))} />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="bb-label">Minuten pro Tag<input className="bb-input" type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
+              <label className="bb-label">Klassenstufe
+                <select className="bb-input" value={grade} onChange={(e) => setGrade(Number(e.target.value))}>
+                  {Array.from({ length: 13 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}. Klasse</option>)}
+                </select>
+              </label>
+            </div>
+            <div>
+              <span className="bb-label">App-Fenster (gilt für alles)</span>
+              {windowEditor(windows, setWindows)}
+            </div>
+            <div>
+              <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant mb-1.5">
+                <input type="checkbox" checked={chatOverride} onChange={(e) => setChatOverride(e.target.checked)} /> Eigene Chat-Fenster (sonst wie App)
+              </label>
+              {chatOverride && windowEditor(chatWindows, setChatWindows)}
+            </div>
+            <div>
+              <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant mb-1.5">
+                <input type="checkbox" checked={voiceOverride} onChange={(e) => setVoiceOverride(e.target.checked)} /> Eigene Voice-Fenster (sonst wie App)
+              </label>
+              {voiceOverride && windowEditor(voiceWindows, setVoiceWindows)}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant"><input type="checkbox" checked={pttRequired} onChange={(e) => setPttRequired(e.target.checked)} /> Push-to-Talk-Pflicht</label>
+              <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant"><input type="checkbox" checked={blockStrangers} onChange={(e) => setBlockStrangers(e.target.checked)} /> Fremde Anfragen blockieren</label>
+              <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant"><input type="checkbox" checked={dmVoiceOnly} onChange={(e) => setDmVoiceOnly(e.target.checked)} /> Nur 1:1 Voice</label>
+              <label className="bb-label max-w-xs">Chat-Filter
+                <select className="bb-input" value={chatFilter} onChange={(e) => setChatFilter(e.target.value as typeof chatFilter)}>
+                  <option value="aus">Aus</option>
+                  <option value="normal">Normal (Wörter ersetzen)</option>
+                  <option value="streng">Streng (blockieren)</option>
+                </select>
+              </label>
+            </div>
+            <button type="button" className="self-start inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-on-primary font-label-md text-label-md shadow-[0_3px_0_#003f38] hover:bg-primary-container transition-all active:translate-y-[2px] active:shadow-[0_1px_0_#003f38]" onClick={saveAll}>
+              Zeitregeln speichern
+            </button>
+
+            {/* Bonus + PIN */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-surface-container-highest">
+              <div className="flex flex-col gap-2">
+                <span className="font-label-sm text-label-sm uppercase tracking-wider text-outline">Bonuszeit</span>
+                <div className="flex gap-2">
+                  <input className="bb-input w-24" type="number" min={5} max={120} step={5} value={bonusMinutes} onChange={(e) => setBonusMinutes(Number(e.target.value))} />
+                  <button type="button" disabled={busy} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-tertiary-container text-on-tertiary-container font-label-md text-label-md shadow-[0_3px_0_#5b4300] hover:bg-tertiary-fixed transition-all active:translate-y-[2px]" onClick={() => void run(() => post(`/parent/children/${child.id}/bonus`, { minutes: bonusMinutes }))}>
+                    <span className="material-symbols-outlined text-[18px]">more_time</span> Schenken
+                  </button>
+                </div>
+                <p className="font-body-sm text-body-sm text-on-surface-variant">Kind kann selbst Aufgaben lösen (Mathe/Deutsch/Englisch, +5 Min, max. 30 Min/Tag).</p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <span className="font-label-sm text-label-sm uppercase tracking-wider text-outline">PIN ändern</span>
+                <div className="flex gap-2">
+                  <input className="bb-input flex-1" value={newPin} onChange={(e) => setNewPin(e.target.value)} pattern="\d{4,10}" placeholder="Neue PIN (4–10 Ziffern)" />
+                  <button type="button" disabled={newPin.length < 4 || newPin.length > 10} className="px-3.5 py-2 rounded-xl bg-surface-container text-on-surface font-label-md text-label-md hover:bg-surface-container-high transition-all disabled:opacity-50" onClick={() => void run(async () => { await patch(`/parent/children/${child.id}/pin`, { pin: newPin }); setNewPin(''); })}>
+                    Speichern
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Devices */}
+            <div className="flex flex-col gap-2 pt-2 border-t border-surface-container-highest">
+              <span className="font-label-sm text-label-sm uppercase tracking-wider text-outline">Bestätigte Geräte</span>
+              {devices.length === 0 && <p className="font-body-sm text-body-sm text-on-surface-variant">Noch keine bestätigten Geräte.</p>}
+              {devices.map((device) => (
+                <div key={device.id} className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-label-md text-label-md text-on-surface">{device.label || 'Gerät'}</p>
+                    <p className="font-body-sm text-body-sm text-on-surface-variant">Zuletzt: {new Date(device.lastSeenAt).toLocaleString()}</p>
+                  </div>
+                  <button type="button" className="px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant font-label-sm text-label-sm hover:bg-surface-container-high transition-all" onClick={() => void run(async () => { await del(`/parent/devices/${device.id}`); await loadDevices(); })}>Entfernen</button>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
-      <div className="kc-budget">
-        <div className="kc-budget-head"><span>Tägliches Zeitbudget</span><span className="mono">{Math.round(child.usedSeconds / 60)}m / {child.rules.dailyMinutes}m{child.bonusSecondsToday > 0 ? ` + ${Math.round(child.bonusSecondsToday / 60)}m Bonus` : ''}</span></div>
-        <div className="meter big"><div style={{ width: `${pct}%` }} /></div>
-        <div className="kc-budget-foot"><span>Noch <strong>{remaining} Minuten</strong> verfügbar</span><span>Bonus heute: <strong>{Math.round(child.bonusSecondsToday / 60)} Min</strong></span></div>
-      </div>
-      <div className="kc-rules">
-        <div><span className="rule-label">App-Fenster</span><span>{windowText}</span></div>
-        <div><span className="rule-label">Chat-Fenster</span><span>{featureText(chatOverride, chatWindows, 'Chat')}</span></div>
-        <div><span className="rule-label">Voice-Fenster</span><span>{featureText(voiceOverride, voiceWindows, 'Voice')}</span></div>
-        <div><span className="rule-label">Schutz</span><span>{[pttRequired && 'PTT-Pflicht', blockStrangers && 'Fremde Anfragen blockiert', dmVoiceOnly && 'Nur 1:1 Voice', chatFilter !== 'aus' && `Filter: ${chatFilter}`].filter(Boolean).join(' · ') || 'Standard'}</span></div>
-      </div>
-      {open && (
-        <div className="stack">
-          <label>Avatar
-            <AvatarSelect value={child.avatar} onSelect={(avatar) => void run(() => patch(`/parent/children/${child.id}/avatar`, { avatar }))} />
-          </label>
-          <div className="inline-fields">
-            <label>Minuten pro Tag (App gesamt)<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
-            <label>Klassenstufe (für Lern-Aufgaben)<select value={grade} onChange={(e) => setGrade(Number(e.target.value))}>{Array.from({ length: 13 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}. Klasse</option>)}</select></label>
-          </div>
-          <label>App-Fenster (gilt für alles)
-            {windowEditor(windows, setWindows)}
-          </label>
-          <label>
-            <span className="rule-check"><input type="checkbox" checked={chatOverride} onChange={(e) => setChatOverride(e.target.checked)} /> Eigene Chat-Fenster (sonst wie App)</span>
-            {chatOverride && windowEditor(chatWindows, setChatWindows)}
-          </label>
-          <label>
-            <span className="rule-check"><input type="checkbox" checked={voiceOverride} onChange={(e) => setVoiceOverride(e.target.checked)} /> Eigene Voice-Fenster (sonst wie App)</span>
-            {voiceOverride && windowEditor(voiceWindows, setVoiceWindows)}
-          </label>
-          <div className="row-actions">
-            <button onClick={saveAll}>Zeitregeln speichern</button>
-          </div>
-          <div className="policies-box">
-            <div className="bonus-head">🛡 Sicherheitsregeln</div>
-            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={pttRequired} onChange={(e) => setPttRequired(e.target.checked)} /> Push-to-Talk-Pflicht (Voice nur mit PTT)</label></div>
-            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={blockStrangers} onChange={(e) => setBlockStrangers(e.target.checked)} /> Fremde Anfragen blockieren (nur das Kind sendet Anfragen)</label></div>
-            <div className="policy-row"><label className="rule-check"><input type="checkbox" checked={dmVoiceOnly} onChange={(e) => setDmVoiceOnly(e.target.checked)} /> Nur 1:1 Voice (keine Gruppen-Voice-Räume)</label></div>
-            <div className="policy-row filter-select">
-              <span>Chat-Filter:</span>
-              <select value={chatFilter} onChange={(e) => setChatFilter(e.target.value as typeof chatFilter)}>
-                <option value="aus">Aus</option>
-                <option value="normal">Normal (Wörter ersetzen)</option>
-                <option value="streng">Streng (Nachricht blockieren)</option>
-              </select>
-            </div>
-            <p className="muted">Alle Regeln werden serverseitig erzwungen — der Client kann sie nicht umgehen.</p>
-          </div>
-          <div className="bonus-box">
-            <div className="bonus-head">🎁 Bonuszeit (heute: {Math.round(child.bonusSecondsToday / 60)} Min)</div>
-            <div className="inline-fields">
-              <label>Minuten<input type="number" min={5} max={120} step={5} value={bonusMinutes} onChange={(e) => setBonusMinutes(Number(e.target.value))} /></label>
-              <button onClick={grantBonus}>Bonuszeit schenken</button>
-            </div>
-            <p className="muted">Bonus wird zum heutigen Budget addiert. Dein Kind kann zusätzlich selbst Aufgaben lösen (Mathe, Deutsch, Englisch — je nach Klassenstufe) und bekommt +5 Min pro gelöster Aufgabe (max. 30 Min/Tag).</p>
-          </div>
-          <div className="bonus-box pin-box">
-            <div className="bonus-head">🔑 Kinder-PIN ändern</div>
-            <div className="inline-fields">
-              <label>Neue PIN (4–10 Ziffern)<input value={newPin} onChange={(e) => setNewPin(e.target.value)} pattern="\d{4,10}" placeholder="aktuelle PIN bleibt, bis gespeichert" /></label>
-              <button className="secondary" disabled={newPin.length < 4 || newPin.length > 10} onClick={changePin}>PIN ändern</button>
-            </div>
-          </div>
 
-          <div className="stack">
-            <h4>Bestätigte Geräte</h4>
-            <p className="muted">Neue Geräte müssen per E-Mail-Code bestätigt werden, bevor sich das Kind anmelden kann.</p>
-            {devices.length === 0 && <p className="muted">Noch keine bestätigten Geräte.</p>}
-            {devices.map((d) => (
-              <div key={d.id} className="device-row">
-                <div>
-                  <strong>{d.label || 'Gerät'}</strong>
-                  <div className="muted">Zuletzt: {new Date(d.lastSeenAt).toLocaleString()}</div>
-                </div>
-                <button className="secondary" onClick={() => void run(async () => { await del(`/parent/devices/${d.id}`); await loadDevices(); })}>Entfernen</button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="kc-actions">
-        <button onClick={() => setOpen(!open)}>{open ? 'Schließen' : 'Verwalten'}</button>
-        <button className={paused ? '' : 'danger'} onClick={togglePause}>{paused ? '▶ Fortsetzen' : '⏸ Pausieren'}</button>
-        <span className="muted">{formatSeconds(child.usedSeconds)} heute</span>
+      {/* Quick Action Buttons Row */}
+      <div className="pt-space-md flex flex-wrap items-center gap-2">
+        <button type="button" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary font-label-md text-label-md shadow-[0_3px_0_#003f38] hover:bg-primary-container transition-all active:translate-y-[2px] active:shadow-[0_1px_0_#003f38]" onClick={() => void run(() => post(`/parent/children/${child.id}/bonus`, { minutes: 15 }))}>
+          <span className="material-symbols-outlined text-[18px]">more_time</span>
+          <span>+15 Min Bonuszeit</span>
+        </button>
+        <button type="button" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low text-on-surface font-label-md text-label-md hover:bg-surface-container transition-all" onClick={() => setOpen(!open)}>
+          <span className="material-symbols-outlined text-[18px]">settings</span>
+          <span>{open ? 'Fertig' : 'Regeln anpassen'}</span>
+        </button>
+        <button type="button" className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-label-md text-label-md transition-all ${paused ? 'bg-tertiary-fixed text-on-tertiary-fixed hover:bg-tertiary-fixed-dim' : 'bg-secondary-fixed text-on-secondary-fixed-variant hover:bg-secondary-fixed-dim'}`} onClick={() => void run(() => post(`/parent/children/${child.id}/pause`, { paused: !paused }))}>
+          <span className="material-symbols-outlined text-[18px]">{paused ? 'play_circle' : 'pause'}</span>
+          <span>{paused ? 'Fortsetzen' : `${child.displayName} pausieren`}</span>
+        </button>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AVATARS } from '@kidsplace/shared';
 
+/** Kurzer haptischer Bestätigungs-Chime (Web Audio API, keine Sounddateien). */
 function playAvatarChime(): void {
   try {
     const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
@@ -20,10 +21,11 @@ function playAvatarChime(): void {
   }
 }
 
+/** Avatar-Auswahl nach Spec v1.4.2: Pop, Ripple-Glow, Check-Spring, Chime. */
 export function AvatarSelect({ value, onSelect, ariaLabel }: { value: string | null | undefined; onSelect: (avatar: string) => void; ariaLabel?: string }) {
   const [justSelected, setJustSelected] = useState<string | null>(null);
   return (
-    <div className="avatar-picker" role="radiogroup" aria-label={ariaLabel ?? 'Avatar auswählen'}>
+    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={ariaLabel ?? 'Avatar auswählen'}>
       {AVATARS.map((avatar) => {
         const isSelected = (value || '🦊') === avatar;
         const isJust = justSelected === avatar;
@@ -32,16 +34,38 @@ export function AvatarSelect({ value, onSelect, ariaLabel }: { value: string | n
             key={avatar}
             type="button"
             aria-label={`Avatar ${avatar} auswählen`}
-            className={`avatar-option ${isSelected ? 'active' : ''} ${isJust ? 'animate-ripple-glow' : ''}`}
             onClick={() => {
               setJustSelected(avatar);
               onSelect(avatar);
               playAvatarChime();
               window.setTimeout(() => setJustSelected((current) => (current === avatar ? null : current)), 700);
             }}
+            className="group relative flex items-center outline-none transition-transform duration-200 active:scale-95"
           >
-            <span className={`avatar-face ${isJust ? 'animate-avatar-pop' : ''}`}>{avatar}</span>
-            {isSelected && <span className={`avatar-check ${isJust ? 'animate-check-spring' : ''}`}>✓</span>}
+            <div
+              className={`relative w-14 h-14 rounded-full p-1 transition-all duration-300 ${
+                isSelected
+                  ? 'ring-4 ring-primary-container shadow-[0_0_20px_rgba(0,180,162,0.55)]'
+                  : 'ring-2 ring-transparent opacity-80 hover:opacity-100 hover:ring-surface-container-highest'
+              } ${isJust ? 'animate-ripple-glow' : ''}`}
+            >
+              <span
+                className={`w-full h-full grid place-items-center rounded-full bg-surface-container-lowest text-[24px] pointer-events-none select-none ${
+                  isJust ? 'animate-avatar-pop' : ''
+                }`}
+              >
+                {avatar}
+              </span>
+              {isSelected && (
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-primary-container text-on-primary flex items-center justify-center border-2 border-surface-container-lowest shadow-lg font-bold text-xs ${
+                    isJust ? 'animate-check-spring' : ''
+                  }`}
+                >
+                  ✓
+                </span>
+              )}
+            </div>
           </button>
         );
       })}
