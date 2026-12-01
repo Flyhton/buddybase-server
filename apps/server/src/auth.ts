@@ -36,6 +36,7 @@ export async function registerAdult(input: { email: string; password: string; di
     passwordHash: hashSecret(input.password),
     pinHash: null,
     parentAccountId: null,
+    grade: 13,
     avatar: '🦊',
     timezone: 'Europe/Berlin',
     createdAt: now(),
@@ -44,7 +45,7 @@ export async function registerAdult(input: { email: string; password: string; di
   return account;
 }
 
-export async function createChild(parent: AccountRow, input: { displayName: string; username: string; pin: string; timezone: string; avatar: string }): Promise<AccountRow> {
+export async function createChild(parent: AccountRow, input: { displayName: string; username: string; pin: string; timezone: string; avatar: string; grade: number }): Promise<AccountRow> {
   const username = normalizeUsername(input.username);
   const existing = await db.select().from(accounts).where(eq(accounts.username, username));
   if (existing.length) throw new Error('USERNAME_TAKEN');
@@ -59,6 +60,7 @@ export async function createChild(parent: AccountRow, input: { displayName: stri
     pinHash: hashSecret(input.pin),
     parentAccountId: parent.id,
     avatar: input.avatar,
+    grade: input.grade,
     timezone: input.timezone,
     createdAt: now(),
   };

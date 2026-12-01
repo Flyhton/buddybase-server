@@ -1,4 +1,4 @@
-import type { UsageStatus } from '@kidsplace/shared';
+import type { FeatureName, FeatureStatus, UsageStatus } from '@kidsplace/shared';
 
 export interface EnforcedSession {
   connectionId: string;
@@ -10,6 +10,7 @@ export interface EnforcedSession {
 
 export interface EnforcementDeps {
   getStatus(accountId: string): Promise<UsageStatus>;
+  getFeatureStatus?(accountId: string, feature: FeatureName): Promise<FeatureStatus>;
   endSession(connectionId: string): Promise<void>;
   removeVoice(roomId: string, identity: string): Promise<void>;
   voiceRoomOf(accountId: string): string | undefined;
@@ -27,7 +28,11 @@ export async function enforceLimits(sessions: EnforcedSession[], deps: Enforceme
 
   for (const session of sessions) {
     if (session.accountType !== 'child') continue;
-    const status = await deps.getStatus(session.accountId);
+    let status = await deps.getStatus(session.accountId);
+    if (status.allowed && deps.getFeatureStatus && deps.voiceRoomOf(session.accountId)) {
+      const voice = await deps.getFeatureStatus(session.accountId, 'voice');
+      if (!voice.allowed) status = { ...status, allowed: false, reason: voice.reason };
+    }
     const remaining = status.limitSeconds - status.usedSeconds;
 
     if (!status.allowed) {

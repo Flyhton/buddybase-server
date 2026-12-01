@@ -19,6 +19,7 @@ export const accounts = pgTable('accounts', {
   passwordHash: text('password_hash'),
   pinHash: text('pin_hash'),
   parentAccountId: text('parent_account_id'),
+  grade: bigint('grade', { mode: 'number' }).notNull().default(4),
   avatar: text('avatar').notNull().default('🦊'),
   timezone: text('timezone').notNull().default('Europe/Berlin'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
@@ -68,14 +69,28 @@ export const messages = pgTable('messages', {
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   editedAt: bigint('edited_at', { mode: 'number' }),
   deletedAt: bigint('deleted_at', { mode: 'number' }),
-}, (table) => [index('idx_messages_room').on(table.roomId, table.createdAt.desc())]);
+  replyToId: text('reply_to_id').references((): any => messages.id, { onDelete: 'set null' }),
+}, (table) => [index('idx_messages_room').on(table.roomId, table.createdAt.desc()), index('idx_messages_reply_to').on(table.replyToId)]);
 
 export const screenTimeRules = pgTable('screen_time_rules', {
   accountId: text('account_id').primaryKey().references(() => accounts.id, { onDelete: 'cascade' }),
   dailyMinutes: bigint('daily_minutes', { mode: 'number' }).notNull().default(120),
   windows: jsonb('windows').$type<TimeWindow[]>().notNull().default([{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '23:59' }]),
+  chatWindows: jsonb('chat_windows').$type<TimeWindow[] | null>(),
+  voiceWindows: jsonb('voice_windows').$type<TimeWindow[] | null>(),
   timezone: text('timezone').notNull().default('Europe/Berlin'),
 });
+
+export const timeBonuses = pgTable('time_bonuses', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  day: text('day').notNull(),
+  minutes: bigint('minutes', { mode: 'number' }).notNull(),
+  source: text('source').notNull(),
+  subject: text('subject'),
+  note: text('note'),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}, (table) => [index('idx_time_bonuses_account_day').on(table.accountId, table.day)]);
 
 export const auditLog = pgTable('audit_log', {
   id: text('id').primaryKey(),

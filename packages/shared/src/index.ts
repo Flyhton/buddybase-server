@@ -31,6 +31,7 @@ export const createChildSchema = z.object({
   pin: z.string().regex(/^\d{4,10}$/),
   timezone: z.string().min(1).max(64).default('Europe/Berlin'),
   avatar: avatarSchema,
+  grade: z.number().int().min(1).max(13).default(4),
 });
 
 export const friendRequestSchema = z.object({
@@ -46,7 +47,27 @@ export const timeWindowSchema = z.object({
 export const screenTimeSchema = z.object({
   dailyMinutes: z.number().int().min(1).max(1440),
   windows: z.array(timeWindowSchema).max(20),
+  chatWindows: z.array(timeWindowSchema).max(20).nullable().optional(),
+  voiceWindows: z.array(timeWindowSchema).max(20).nullable().optional(),
   timezone: z.string().min(1).max(64).optional(),
+});
+
+export const setGradeSchema = z.object({
+  grade: z.number().int().min(1).max(13),
+});
+
+export const bonusGrantSchema = z.object({
+  minutes: z.number().int().min(5).max(120),
+  note: z.string().trim().max(120).optional(),
+});
+
+export const BONUS_SUBJECTS = ['mathe', 'deutsch', 'englisch'] as const;
+export const bonusTaskStartSchema = z.object({
+  subject: z.enum(BONUS_SUBJECTS),
+});
+export const bonusTaskSubmitSchema = z.object({
+  taskId: z.string().min(1).max(80),
+  answers: z.array(z.string().trim().min(1).max(80)).max(5),
 });
 
 export const createRoomSchema = z.object({
@@ -56,6 +77,7 @@ export const createRoomSchema = z.object({
 
 export const sendMessageSchema = z.object({
   body: z.string().trim().min(1).max(4000),
+  replyToId: z.string().min(1).max(80).optional(),
 });
 
 export const listMessagesQuerySchema = z.object({
@@ -77,6 +99,11 @@ export type CreateChildInput = z.infer<typeof createChildSchema>;
 export type ScreenTimeInput = z.infer<typeof screenTimeSchema>;
 export type TimeWindow = z.infer<typeof timeWindowSchema>;
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
+export type BonusSubject = z.infer<typeof bonusTaskStartSchema>['subject'];
+export type BonusGrantInput = z.infer<typeof bonusGrantSchema>;
+export type BonusTaskStartInput = z.infer<typeof bonusTaskStartSchema>;
+export type BonusTaskSubmitInput = z.infer<typeof bonusTaskSubmitSchema>;
+export type SetGradeInput = z.infer<typeof setGradeSchema>;
 
 export interface PublicAccount {
   id: string;
@@ -91,12 +118,42 @@ export interface PublicAccount {
 export interface ScreenTimeRules {
   dailyMinutes: number;
   windows: TimeWindow[];
+  chatWindows: TimeWindow[] | null;
+  voiceWindows: TimeWindow[] | null;
   timezone: string;
+}
+
+export type FeatureName = 'chat' | 'voice';
+
+export interface FeatureStatus {
+  allowed: boolean;
+  reason: 'ok' | 'window' | 'limit';
+}
+
+export interface BonusTaskQuestion {
+  id: string;
+  prompt: string;
+}
+
+export interface BonusTaskView {
+  taskId: string;
+  subject: BonusSubject;
+  grade: number;
+  questions: BonusTaskQuestion[];
+  rewardMinutes: number;
+}
+
+export interface BonusTaskResult {
+  correct: boolean;
+  bonusMinutes: number;
+  bonusSecondsToday: number;
 }
 
 export interface ChildProfile extends PublicAccount {
   rules: ScreenTimeRules;
   usedSeconds: number;
+  bonusSecondsToday: number;
+  grade: number;
   online: boolean;
   friendCount: number;
 }
@@ -122,6 +179,13 @@ export interface RoomView {
   memberCount: number;
 }
 
+export interface MessageReplyView {
+  id: string;
+  authorId: string;
+  body: string;
+  createdAt: number;
+}
+
 export interface MessageView {
   id: string;
   roomId: string;
@@ -130,12 +194,15 @@ export interface MessageView {
   createdAt: number;
   editedAt: number | null;
   deletedAt: number | null;
+  replyToId: string | null;
+  replyTo: MessageReplyView | null;
 }
 
 export interface UsageStatus {
   allowed: boolean;
   usedSeconds: number;
   limitSeconds: number;
+  bonusSeconds: number;
   reason: 'ok' | 'limit' | 'window';
 }
 

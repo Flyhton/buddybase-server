@@ -322,6 +322,12 @@ export function App() {
 function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Promise<unknown>) => Promise<void> }) {
   const [minutes, setMinutes] = useState(child.rules.dailyMinutes);
   const [windows, setWindows] = useState<TimeWindow[]>(child.rules.windows);
+  const [chatWindows, setChatWindows] = useState<TimeWindow[]>(child.rules.chatWindows ?? []);
+  const [voiceWindows, setVoiceWindows] = useState<TimeWindow[]>(child.rules.voiceWindows ?? []);
+  const [chatOverride, setChatOverride] = useState(Boolean(child.rules.chatWindows?.length));
+  const [voiceOverride, setVoiceOverride] = useState(Boolean(child.rules.voiceWindows?.length));
+  const [grade, setGrade] = useState(child.grade);
+  const [bonusMinutes, setBonusMinutes] = useState(15);
   const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<TrustedDeviceView[]>([]);
 
@@ -334,27 +340,74 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
     if (open) void loadDevices().catch(() => {});
   }, [open, loadDevices]);
 
-  const limitSeconds = child.rules.dailyMinutes * 60;
+  const limitSeconds = (child.rules.dailyMinutes * 60) + child.bonusSecondsToday;
   const pct = Math.min(100, Math.round((child.usedSeconds / Math.max(1, limitSeconds)) * 100));
   const remaining = Math.max(0, Math.round((limitSeconds - child.usedSeconds) / 60));
   const windowText = child.rules.windows.length > 0
     ? child.rules.windows.map((w) => `${w.start}–${w.end}`).join(', ')
     : 'keine Fenster gesetzt';
+  const featureText = (override: boolean, list: TimeWindow[], label: string) =>
+    override && list.length > 0 ? list.map((w) => `${w.start}–${w.end}`).join(', ') : `wie App (${windowText})`;
+
+  const saveAll = () => void run(async () => {
+    await put(`/parent/children/${child.id}/screen-time`, {
+      dailyMinutes: minutes,
+      windows,
+      chatWindows: chatOverride && chatWindows.length > 0 ? chatWindows : null,
+      voiceWindows: voiceOverride && voiceWindows.length > 0 ? voiceWindows : null,
+      timezone: child.rules.timezone,
+    });
+    if (grade !== child.grade) {
+      await patch(`/parent/children/${child.id}/grade`, { grade });
+    }
+  });
+
+  const grantBonus = () => void run(async () => {
+    await post(`/parent/children/${child.id}/bonus`, { minutes: bonusMinutes });
+  });
+
+  const windowEditor = (list: TimeWindow[], setList: (value: TimeWindow[]) => void) => (
+    <>
+      {list.length === 0 && <p className="muted">Kein Fenster gesetzt.</p>}
+      {list.map((window, index) => (
+        <div className="window" key={index}>
+          <div className="days">
+            {DAYS.map((label, day) => (
+              <button key={day} className={window.days.includes(day) ? 'day active' : 'day'} onClick={() =>
+                setList(list.map((w, i) => i === index
+                  ? { ...w, days: w.days.includes(day) ? w.days.filter((d) => d !== day) : [...w.days, day] }
+                  : w))
+              }>{label}</button>
+            ))}
+          </div>
+          <input type="time" value={window.start} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, start: e.target.value } : w))} />
+          <input type="time" value={window.end} onChange={(e) => setList(list.map((w, i) => i === index ? { ...w, end: e.target.value } : w))} />
+          <button className="secondary" onClick={() => setList(list.filter((_, i) => i !== index))}>✕</button>
+        </div>
+      ))}
+      <button className="secondary" onClick={() => setList([...list, { days: [0, 1, 2, 3, 4, 5, 6], start: '16:00', end: '20:00' }])}>Fenster hinzufügen</button>
+    </>
+  );
 
   return (
     <div className="kid-card">
       <div className="kc-head">
         <div className="kc-avatar">{child.avatar || child.displayName.slice(0, 1)}<i className={`dot ${child.online ? 'teal' : ''}`} /></div>
         <div className="kc-id">
-          <h2>{child.displayName}</h2>
+          <h2>{child.displayName} <span className="tag">{child.grade}. Klasse</span></h2>
           <span className="muted mono">@{child.username}</span>
         </div>
         <span className={`kc-status ${child.online ? 'teal' : ''}`}><i className={`dot ${child.online ? 'teal pulse' : ''}`} /> {child.online ? 'online' : 'offline'}</span>
       </div>
       <div className="kc-budget">
-        <div className="kc-budget-head"><span>Tägliches Zeitbudget</span><span className="mono">{Math.round(child.usedSeconds / 60)}m / {child.rules.dailyMinutes}m verbraucht</span></div>
+        <div className="kc-budget-head"><span>Tägliches Zeitbudget</span><span className="mono">{Math.round(child.usedSeconds / 60)}m / {child.rules.dailyMinutes}m{child.bonusSecondsToday > 0 ? ` + ${Math.round(child.bonusSecondsToday / 60)}m Bonus` : ''}</span></div>
         <div className="meter big"><div style={{ width: `${pct}%` }} /></div>
-        <div className="kc-budget-foot"><span>Noch <strong>{remaining} Minuten</strong> verfügbar</span><span>Fenster: {windowText}</span></div>
+        <div className="kc-budget-foot"><span>Noch <strong>{remaining} Minuten</strong> verfügbar</span><span>Bonus heute: <strong>{Math.round(child.bonusSecondsToday / 60)} Min</strong></span></div>
+      </div>
+      <div className="kc-rules">
+        <div><span className="rule-label">App-Fenster</span><span>{windowText}</span></div>
+        <div><span className="rule-label">Chat-Fenster</span><span>{featureText(chatOverride, chatWindows, 'Chat')}</span></div>
+        <div><span className="rule-label">Voice-Fenster</span><span>{featureText(voiceOverride, voiceWindows, 'Voice')}</span></div>
       </div>
       {open && (
         <div className="stack">
@@ -365,27 +418,31 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
               ))}
             </div>
           </label>
-          <label>Minuten pro Tag<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
-          {windows.map((window, index) => (
-            <div className="window" key={index}>
-              <div className="days">
-                {DAYS.map((label, day) => (
-                  <button key={day} className={window.days.includes(day) ? 'day active' : 'day'} onClick={() =>
-                    setWindows(windows.map((w, i) => i === index
-                      ? { ...w, days: w.days.includes(day) ? w.days.filter((d) => d !== day) : [...w.days, day] }
-                      : w))
-                  }>{label}</button>
-                ))}
-              </div>
-              <input type="time" value={window.start} onChange={(e) => setWindows(windows.map((w, i) => i === index ? { ...w, start: e.target.value } : w))} />
-              <input type="time" value={window.end} onChange={(e) => setWindows(windows.map((w, i) => i === index ? { ...w, end: e.target.value } : w))} />
-            </div>
-          ))}
+          <div className="inline-fields">
+            <label>Minuten pro Tag (App gesamt)<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
+            <label>Klassenstufe (für Lern-Aufgaben)<select value={grade} onChange={(e) => setGrade(Number(e.target.value))}>{Array.from({ length: 13 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}. Klasse</option>)}</select></label>
+          </div>
+          <label>App-Fenster (gilt für alles)
+            {windowEditor(windows, setWindows)}
+          </label>
+          <label>
+            <span className="rule-check"><input type="checkbox" checked={chatOverride} onChange={(e) => setChatOverride(e.target.checked)} /> Eigene Chat-Fenster (sonst wie App)</span>
+            {chatOverride && windowEditor(chatWindows, setChatWindows)}
+          </label>
+          <label>
+            <span className="rule-check"><input type="checkbox" checked={voiceOverride} onChange={(e) => setVoiceOverride(e.target.checked)} /> Eigene Voice-Fenster (sonst wie App)</span>
+            {voiceOverride && windowEditor(voiceWindows, setVoiceWindows)}
+          </label>
           <div className="row-actions">
-            <button onClick={() => void run(() => put(`/parent/children/${child.id}/screen-time`, {
-              dailyMinutes: minutes, windows, timezone: child.rules.timezone,
-            }))}>Speichern</button>
-            <button className="secondary" onClick={() => setWindows([...windows, { days: [0, 1, 2, 3, 4, 5, 6], start: '16:00', end: '20:00' }])}>Fenster hinzufügen</button>
+            <button onClick={saveAll}>Zeitregeln speichern</button>
+          </div>
+          <div className="bonus-box">
+            <div className="bonus-head">🎁 Bonuszeit (heute: {Math.round(child.bonusSecondsToday / 60)} Min)</div>
+            <div className="inline-fields">
+              <label>Minuten<input type="number" min={5} max={120} step={5} value={bonusMinutes} onChange={(e) => setBonusMinutes(Number(e.target.value))} /></label>
+              <button onClick={grantBonus}>Bonuszeit schenken</button>
+            </div>
+            <p className="muted">Bonus wird zum heutigen Budget addiert. Dein Kind kann zusätzlich selbst Aufgaben lösen (Mathe, Deutsch, Englisch — je nach Klassenstufe) und bekommt +5 Min pro gelöster Aufgabe (max. 30 Min/Tag).</p>
           </div>
 
           <div className="stack">

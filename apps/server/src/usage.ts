@@ -1,8 +1,8 @@
-import { eq } from 'drizzle-orm';
-import type { TimeWindow, UsageStatus } from '@kidsplace/shared';
+import { eq, and } from 'drizzle-orm';
+import type { FeatureName, FeatureStatus, TimeWindow, UsageStatus } from '@kidsplace/shared';
 import { cache, liveKey, usageKey } from './cache.js';
 import { db } from './db/client.js';
-import { screenTimeRules } from './db/schema.js';
+import { screenTimeRules, timeBonuses } from './db/schema.js';
 import { now } from './crypto.js';
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -10,32 +10,45 @@ const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 export interface Rules {
   dailyMinutes: number;
   windows: TimeWindow[];
+  chatWindows: TimeWindow[] | null;
+  voiceWindows: TimeWindow[] | null;
   timezone: string;
 }
 
 export async function getRules(accountId: string): Promise<Rules> {
   const rows = await db.select().from(screenTimeRules).where(eq(screenTimeRules.accountId, accountId));
-  if (!rows.length) return { dailyMinutes: 120, windows: [], timezone: 'Europe/Berlin' };
+  if (!rows.length) return { dailyMinutes: 120, windows: [], chatWindows: null, voiceWindows: null, timezone: 'Europe/Berlin' };
   return {
     dailyMinutes: rows[0]!.dailyMinutes,
     windows: rows[0]!.windows,
+    chatWindows: rows[0]!.chatWindows ?? null,
+    voiceWindows: rows[0]!.voiceWindows ?? null,
     timezone: rows[0]!.timezone,
   };
 }
 
-export async function setRules(accountId: string, input: { dailyMinutes: number; windows: TimeWindow[]; timezone?: string }): Promise<Rules> {
+export async function setRules(accountId: string, input: { dailyMinutes: number; windows: TimeWindow[]; chatWindows?: TimeWindow[] | null; voiceWindows?: TimeWindow[] | null; timezone?: string }): Promise<Rules> {
   const current = await getRules(accountId);
   const timezone = input.timezone ?? current.timezone;
+  const chatWindows = input.chatWindows !== undefined ? input.chatWindows : current.chatWindows;
+  const voiceWindows = input.voiceWindows !== undefined ? input.voiceWindows : current.voiceWindows;
   await db.insert(screenTimeRules).values({
     accountId,
     dailyMinutes: input.dailyMinutes,
     windows: input.windows,
+    chatWindows,
+    voiceWindows,
     timezone,
   }).onConflictDoUpdate({
     target: screenTimeRules.accountId,
-    set: { dailyMinutes: input.dailyMinutes, windows: input.windows, timezone },
+    set: { dailyMinutes: input.dailyMinutes, windows: input.windows, chatWindows, voiceWindows, timezone },
   });
   return getRules(accountId);
+}
+
+function featureWindowsOf(rules: Rules, feature: FeatureName): TimeWindow[] {
+  const own = feature === 'chat' ? rules.chatWindows : rules.voiceWindows;
+  return own && own.length > 0 ? own : rules.windows;
 }
 
 function localParts(timestamp: number, timezone: string) {
@@ -61,7 +74,7 @@ function localParts(timestamp: number, timezone: string) {
   };
 }
 
-function localDayKey(timestamp: number, timezone: string): string {
+export function localDayKey(timestamp: number, timezone: string): string {
   const p = localParts(timestamp, timezone);
   return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
 }
@@ -117,27 +130,54 @@ export async function getUsedSeconds(accountId: string, timestamp = now()): Prom
   return stored + liveSeconds;
 }
 
+export async function getBonusSecondsToday(accountId: string, timestamp = now()): Promise<number> {
+  const rules = await getRules(accountId);
+  const day = localDayKey(timestamp, rules.timezone);
+  const rows = await db.select({ minutes: timeBonuses.minutes }).from(timeBonuses)
+    .where(and(eq(timeBonuses.accountId, accountId), eq(timeBonuses.day, day)));
+  return rows.reduce((sum, row) => sum + row.minutes, 0) * 60;
+}
+
 export async function getUsageStatus(accountId: string, timestamp = now()): Promise<UsageStatus> {
   const rules = await getRules(accountId);
   const usedSeconds = await getUsedSeconds(accountId, timestamp);
+  const bonusSeconds = await getBonusSecondsToday(accountId, timestamp);
   const local = localParts(timestamp, rules.timezone);
   const minute = local.hour * 60 + local.minute;
+  const limitSeconds = rules.dailyMinutes * 60 + bonusSeconds;
 
   let reason: UsageStatus['reason'] = 'ok';
-  if (usedSeconds >= rules.dailyMinutes * 60) reason = 'limit';
+  if (usedSeconds >= limitSeconds) reason = 'limit';
   if (reason === 'ok' && rules.windows.length) {
-    const inside = rules.windows.some((window) => {
-      if (!window.days.includes(local.weekday)) return false;
-      const start = toMinutes(window.start);
-      const end = toMinutes(window.end);
-      return end < start ? minute >= start || minute < end : minute >= start && minute < end;
-    });
+    const inside = rules.windows.some((window) => windowCovers(window, local.weekday, minute));
     if (!inside) reason = 'window';
   }
   return {
     allowed: reason === 'ok',
     usedSeconds,
-    limitSeconds: rules.dailyMinutes * 60,
+    limitSeconds,
+    bonusSeconds,
     reason,
   };
+}
+
+function windowCovers(window: TimeWindow, weekday: number, minute: number): boolean {
+  if (!window.days.includes(weekday)) return false;
+  const start = toMinutes(window.start);
+  const end = toMinutes(window.end);
+  return end < start ? minute >= start || minute < end : minute >= start && minute < end;
+}
+
+/** Feature-spezifische Prüfung (Chat/Voice): nutzt eigene Fenster, sonst Fallback auf App-Fenster. */
+export async function getFeatureStatus(accountId: string, feature: FeatureName, timestamp = now()): Promise<FeatureStatus> {
+  const base = await getUsageStatus(accountId, timestamp);
+  if (!base.allowed) return { allowed: false, reason: base.reason };
+
+  const rules = await getRules(accountId);
+  const windows = featureWindowsOf(rules, feature);
+  if (!windows.length) return { allowed: true, reason: 'ok' };
+  const local = localParts(timestamp, rules.timezone);
+  const minute = local.hour * 60 + local.minute;
+  const inside = windows.some((window) => windowCovers(window, local.weekday, minute));
+  return inside ? { allowed: true, reason: 'ok' } : { allowed: false, reason: 'window' };
 }

@@ -1,5 +1,5 @@
-import { and, desc, eq, lt, or } from 'drizzle-orm';
-import type { MessageView, RoomView } from '@kidsplace/shared';
+import { and, desc, eq, inArray, lt, or } from 'drizzle-orm';
+import type { MessageReplyView, MessageView, RoomView } from '@kidsplace/shared';
 import type { AccountRow } from './auth.js';
 import { getFriendship } from './friendships.js';
 import { db } from './db/client.js';
@@ -21,7 +21,7 @@ export function toRoomView(room: RoomRow, memberCount: number): RoomView {
   };
 }
 
-export function toMessageView(message: MessageRow): MessageView {
+export function toMessageView(message: MessageRow, replyTo: MessageReplyView | null = null): MessageView {
   return {
     id: message.id,
     roomId: message.roomId,
@@ -30,6 +30,8 @@ export function toMessageView(message: MessageRow): MessageView {
     createdAt: message.createdAt,
     editedAt: message.editedAt ?? null,
     deletedAt: message.deletedAt ?? null,
+    replyToId: message.replyToId ?? null,
+    replyTo,
   };
 }
 
@@ -100,11 +102,21 @@ export async function listMessages(roomId: string, limit: number, before?: numbe
     : await db.select().from(messages)
         .where(eq(messages.roomId, roomId))
         .orderBy(desc(messages.createdAt)).limit(limit);
-  return rows.reverse().map(toMessageView);
+  const ordered = rows.reverse();
+  const replyIds = [...new Set(ordered.map((m) => m.replyToId).filter((v): v is string => !!v))];
+  const replyRows = replyIds.length > 0 ? await db.select().from(messages).where(inArray(messages.id, replyIds)) : [];
+  const replyMap = new Map(replyRows.map((m) => [m.id, { id: m.id, authorId: m.authorId, body: m.deletedAt ? '' : m.body, createdAt: m.createdAt } satisfies MessageReplyView]));
+  return ordered.map((m) => toMessageView(m, m.replyToId ? replyMap.get(m.replyToId) ?? null : null));
 }
 
-export async function addMessage(account: AccountRow, roomId: string, body: string): Promise<MessageView> {
+export async function addMessage(account: AccountRow, roomId: string, body: string, replyToId?: string): Promise<MessageView> {
   await ensureCanUseRoom(account, roomId);
+  let replyTo: MessageReplyView | null = null;
+  if (replyToId) {
+    const [replyRow] = await db.select().from(messages).where(and(eq(messages.id, replyToId), eq(messages.roomId, roomId))).limit(1);
+    if (!replyRow) throw new Error('ROOM_NOT_FOUND');
+    replyTo = { id: replyRow.id, authorId: replyRow.authorId, body: replyRow.deletedAt ? '' : replyRow.body, createdAt: replyRow.createdAt };
+  }
   const message: MessageRow = {
     id: id('msg'),
     roomId,
@@ -113,9 +125,10 @@ export async function addMessage(account: AccountRow, roomId: string, body: stri
     createdAt: now(),
     editedAt: null,
     deletedAt: null,
+    replyToId: replyToId ?? null,
   };
   await db.insert(messages).values(message);
-  const view = toMessageView(message);
+  const view = toMessageView(message, replyTo);
   emitMessage(roomId, view);
   return view;
 }

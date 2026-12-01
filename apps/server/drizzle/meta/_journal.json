@@ -22,6 +22,20 @@
       "when": 1796108636224,
       "tag": "0002_flashy_spiral",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796190000000,
+      "tag": "0003_message_reply",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796190500000,
+      "tag": "0004_feature_windows_bonus",
+      "breakpoints": true
     }
   ]
 }
