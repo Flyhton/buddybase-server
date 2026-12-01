@@ -37,6 +37,22 @@ export function OnboardingFlow({ email, displayName, onFinish }: { email: string
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
+  // Initialer Verifikationscode: beim Betreten von Schritt 2 automatisch senden.
+  useEffect(() => {
+    if (step !== 2) return;
+    void (async () => {
+      try {
+        const result = await post<{ cooldownSeconds?: number }>('/auth/resend-verification');
+        setCooldown(result.cooldownSeconds ?? 60);
+      } catch (err) {
+        setVerifyError(err instanceof Error ? err.message : 'Verifikationscode konnte nicht gesendet werden.');
+        setCooldown(60);
+      }
+    })();
+    // nur beim ersten Betreten von Schritt 2
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step === 2]);
+
   const setCodeDigit = (index: number, value: string) => {
     const digit = value.replace(/\D/g, '').slice(-1);
     setCode((current) => current.map((entry, i) => (i === index ? digit : entry)));
