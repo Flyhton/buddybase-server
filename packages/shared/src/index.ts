@@ -162,11 +162,23 @@ export interface DeviceApprovalRequired {
   childId: string;
 }
 
+export interface CallInviteView {
+  callId: string;
+  roomId: string;
+  roomName: string;
+  from: PublicAccount;
+  kind: 'dm' | 'room';
+}
+
 export interface ServerEvents {
   'message:new': { roomId: string; message: MessageView };
   'presence:update': { accountId: string; online: boolean };
   'friendship:update': { friendshipId: string; status: FriendshipStatus };
   'usage:warning': { remainingSeconds: number };
+  'call:incoming': CallInviteView;
+  'call:accepted': { callId: string; roomId: string };
+  'call:declined': { callId: string; roomId: string };
+  'call:ended': { callId: string; roomId: string; reason: string };
 }
 
 export const WS_EVENTS = {
@@ -174,4 +186,8 @@ export const WS_EVENTS = {
   presenceUpdate: 'presence:update',
   friendshipUpdate: 'friendship:update',
   usageWarning: 'usage:warning',
+  callIncoming: 'call:incoming',
+  callAccepted: 'call:accepted',
+  callDeclined: 'call:declined',
+  callEnded: 'call:ended',
 } as const;

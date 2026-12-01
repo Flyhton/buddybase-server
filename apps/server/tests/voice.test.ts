@@ -1,15 +1,26 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app.js';
 import { cache, usageKey } from '../src/cache.js';
 import { closeDatabase, db } from '../src/db/client.js';
-import { accounts } from '../src/db/schema.js';
+import { accounts, trustedDevices } from '../src/db/schema.js';
 
 let app: FastifyInstance;
 const cookies: Record<string, string> = {};
 let roomId: string;
 let childOneId: string;
+const deviceIdFor = (name: string) => `test-device-${name}-00000000`;
+async function trustDevice(username: string, as: string) {
+  const [account] = await db.select().from(accounts).where(eq(accounts.username, username));
+  if (!account) throw new Error(`missing ${username}`);
+  await db.insert(trustedDevices).values({
+    id: `dev_${as}`, accountId: account.id,
+    deviceIdHash: createHash('sha256').update(deviceIdFor(as)).digest('hex'),
+    label: 'test', approvedBy: null, createdAt: Date.now(), lastSeenAt: Date.now(),
+  }).onConflictDoNothing();
+}
 
 async function call(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown, as?: string): Promise<any> {
   const response: any = await app.inject({
@@ -34,8 +45,10 @@ beforeAll(async () => {
   await call('POST', '/api/parent/children', {
     displayName: 'Kind B', username: 'voiceb', pin: '2222', timezone: 'UTC',
   }, 'parent');
-  await call('POST', '/api/auth/login', { kind: 'child', username: 'voicea', pin: '1111' }, 'a');
-  await call('POST', '/api/auth/login', { kind: 'child', username: 'voiceb', pin: '2222' }, 'b');
+  await trustDevice('voicea', 'a');
+  await trustDevice('voiceb', 'b');
+  await call('POST', '/api/auth/login', { kind: 'child', username: 'voicea', pin: '1111', deviceId: deviceIdFor('a') }, 'a');
+  await call('POST', '/api/auth/login', { kind: 'child', username: 'voiceb', pin: '2222', deviceId: deviceIdFor('b') }, 'b');
 
   const child = (await db.select().from(accounts).where(eq(accounts.username, 'voicea')))[0]!;
   childOneId = child.id;

@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import { listMessagesQuerySchema, loginSchema, createChildSchema, friendRequestSchema, registerAdultSchema, screenTimeSchema, createRoomSchema, sendMessageSchema, WS_EVENTS, avatarSchema, deviceApprovalConfirmSchema } from '@kidsplace/shared';
 import { accountFromRequest, COOKIE_NAME, createChild, createSession, currentAccount, destroySession, login, publicAccount, registerAdult, requireAccount, requireAdult, updateAvatar, type AccountRow } from './auth.js';
+import { id } from './crypto.js';
 import { config } from './config.js';
 import { cache, presenceKey } from './cache.js';
 import { blockFriendship, childApprove, getFriendship, listFriendships, parentDecision, removeFriendship, requestFriendship } from './friendships.js';
@@ -372,10 +373,104 @@ export async function buildApp(): Promise<FastifyInstance> {
     await reply.send({ count: await waitingCount(roomId) });
   });
 
+  /* -------------------------------- Calls -------------------------------- */
+  function endCall(callId: string, reason: string) {
+    const call = activeCalls.get(callId);
+    if (!call) return;
+    clearTimeout(call.timer);
+    activeCalls.delete(callId);
+    const payload = { type: WS_EVENTS.callEnded, callId, roomId: call.roomId, reason };
+    sendToAccount(call.from.id, payload);
+    for (const tid of call.targets) sendToAccount(tid, payload);
+  }
+
+  app.post('/api/calls/start', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const account = currentAccount(request);
+      await assertUsageAllowed(account);
+      const { roomId } = (request.body ?? {}) as { roomId?: string };
+      if (!roomId) throw new Error('ROOM_NOT_FOUND');
+      await ensureCanUseRoom(account, roomId);
+      const room = await getRoom(roomId);
+      if (!room) throw new Error('ROOM_NOT_FOUND');
+      if (room.type === 'text') throw new Error('NOT_ALLOWED');
+
+      const members = await roomMemberIds(roomId);
+      const targets = members.filter((m) => m !== account.id);
+      if (targets.length === 0) throw new Error('NOT_ALLOWED');
+
+      for (const call of activeCalls.values()) {
+        if (call.roomId === roomId) throw new Error('ALREADY_EXISTS');
+      }
+
+      const callId = id('call');
+      const kind: 'dm' | 'room' = room.type === 'dm' ? 'dm' : 'room';
+      const timer = setTimeout(() => endCall(callId, 'timeout'), 30_000);
+      activeCalls.set(callId, { id: callId, roomId, roomName: room.name, from: account, kind, targets, accepted: new Set([account.id]), timer });
+
+      const invite = { type: WS_EVENTS.callIncoming, callId, roomId, roomName: room.name, from: publicAccount(account), kind };
+      for (const tid of targets) sendToAccount(tid, invite);
+      await reply.send({ callId, roomId, kind });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/calls/:id/accept', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const account = currentAccount(request);
+      await assertUsageAllowed(account);
+      const { id: callId } = request.params as { id: string };
+      const call = activeCalls.get(callId);
+      if (!call) throw new Error('ROOM_NOT_FOUND');
+      if (!call.targets.includes(account.id)) throw new Error('NOT_ALLOWED');
+      call.accepted.add(account.id);
+      sendToAccount(call.from.id, { type: WS_EVENTS.callAccepted, callId, roomId: call.roomId, accountId: account.id });
+      sendToAccount(account.id, { type: WS_EVENTS.callAccepted, callId, roomId: call.roomId, accountId: account.id });
+      if (call.kind === 'dm' || call.accepted.size >= 2) {
+        clearTimeout(call.timer);
+        call.timer = setTimeout(() => endCall(callId, 'timeout'), 60 * 60 * 1000);
+      }
+      await reply.send({ ok: true, roomId: call.roomId });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/calls/:id/decline', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const account = currentAccount(request);
+      const { id: callId } = request.params as { id: string };
+      const call = activeCalls.get(callId);
+      if (!call) throw new Error('ROOM_NOT_FOUND');
+      if (!call.targets.includes(account.id)) throw new Error('NOT_ALLOWED');
+      sendToAccount(call.from.id, { type: WS_EVENTS.callDeclined, callId, roomId: call.roomId, accountId: account.id });
+      call.targets = call.targets.filter((t) => t !== account.id);
+      if (call.kind === 'dm' || call.targets.length === 0) endCall(callId, 'declined');
+      await reply.send({ ok: true });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/calls/:id/cancel', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const account = currentAccount(request);
+      const { id: callId } = request.params as { id: string };
+      const call = activeCalls.get(callId);
+      if (!call) throw new Error('ROOM_NOT_FOUND');
+      if (call.from.id !== account.id) throw new Error('NOT_ALLOWED');
+      endCall(callId, 'cancelled');
+      await reply.send({ ok: true });
+    } catch (error) { fail(reply, error); }
+  });
+
   /* ------------------------------- WebSocket ------------------------------ */
   const sockets = new Map<string, { socket: import('ws').WebSocket; accountId: string; accountType: 'adult' | 'child' }>();
   const voiceSessions = new Map<string, string>();
   const warningSent = new Set<string>();
+  const activeCalls = new Map<string, { id: string; roomId: string; roomName: string; from: AccountRow; kind: 'dm' | 'room'; targets: string[]; accepted: Set<string>; timer: NodeJS.Timeout }>();
+
+  function sendToAccount(accountId: string, payload: unknown) {
+    const data = JSON.stringify(payload);
+    for (const { socket, accountId: id } of sockets.values()) {
+      if (id === accountId && socket.readyState === 1) socket.send(data);
+    }
+  }
 
   app.get('/ws', { websocket: true }, (socket, request) => {
     void (async () => {

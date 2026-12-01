@@ -1,16 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
+import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app.js';
 import { cache, usageKey } from '../src/cache.js';
-import { closeDatabase } from '../src/db/client.js';
+import { closeDatabase, db } from '../src/db/client.js';
+import { accounts, trustedDevices } from '../src/db/schema.js';
 
 let app: FastifyInstance;
 let baseUrl: string;
 let wsBase: string;
 const cookie: Record<string, string> = {};
 const sockets: WebSocket[] = [];
+const deviceIdFor = (name: string) => `test-device-${name}-00000000`;
+async function trustDevice(username: string, as: string) {
+  const [account] = await db.select().from(accounts).where(eq(accounts.username, username));
+  if (!account) throw new Error(`missing ${username}`);
+  await db.insert(trustedDevices).values({
+    id: `dev_${as}`, accountId: account.id,
+    deviceIdHash: createHash('sha256').update(deviceIdFor(as)).digest('hex'),
+    label: 'test', approvedBy: null, createdAt: Date.now(), lastSeenAt: Date.now(),
+  }).onConflictDoNothing();
+}
 
 interface ApiResult {
   status: number;
@@ -104,8 +117,10 @@ describe('E2E: kritischer Kernfluss über HTTP + WebSocket', () => {
     expect(childA.status).toBe(201);
     expect(childB.status).toBe(201);
 
-    expect((await call('/auth/login', 'POST', { kind: 'child', username: 'e2elina', pin: '1234' }, 'childA')).status).toBe(200);
-    expect((await call('/auth/login', 'POST', { kind: 'child', username: 'e2eben', pin: '5678' }, 'childB')).status).toBe(200);
+    await trustDevice('e2elina', 'childA');
+    await trustDevice('e2eben', 'childB');
+    expect((await call('/auth/login', 'POST', { kind: 'child', username: 'e2elina', pin: '1234', deviceId: deviceIdFor('childA') }, 'childA')).status).toBe(200);
+    expect((await call('/auth/login', 'POST', { kind: 'child', username: 'e2eben', pin: '5678', deviceId: deviceIdFor('childB') }, 'childB')).status).toBe(200);
 
     const voiceRoom = await call('/rooms', 'POST', { name: 'E2E Voice', type: 'voice' }, 'parentA');
     expect(voiceRoom.status).toBe(201);

@@ -1,12 +1,28 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
 import { buildApp } from '../src/app.js';
 import { closeDatabase, db } from '../src/db/client.js';
-import { accounts, friendships } from '../src/db/schema.js';
+import { accounts, friendships, trustedDevices } from '../src/db/schema.js';
 import { eq } from 'drizzle-orm';
 
 let app: FastifyInstance;
 const cookies: Record<string, string> = {};
+const deviceIdFor = (name: string) => `test-device-${name}-00000000`;
+const deviceHash = (deviceId: string) => createHash('sha256').update(deviceId).digest('hex');
+async function trustDevice(username: string, as: string) {
+  const [account] = await db.select().from(accounts).where(eq(accounts.username, username));
+  if (!account) throw new Error(`account not found: ${username}`);
+  await db.insert(trustedDevices).values({
+    id: `dev_${as}`,
+    accountId: account.id,
+    deviceIdHash: deviceHash(deviceIdFor(as)),
+    label: 'test',
+    approvedBy: null,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  }).onConflictDoNothing();
+}
 
 async function call(
   method: 'GET' | 'POST' | 'PUT',
@@ -58,9 +74,11 @@ describe('Etappe 1: Fundament, Auth, Freundschaften, Chat', () => {
     }, 'parentB');
     expect(childB.statusCode).toBe(201);
 
-    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'lina', pin: '1234' }, 'childA')).statusCode).toBe(200);
-    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'ben', pin: '5678' }, 'childB')).statusCode).toBe(200);
-    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'lina', pin: '0000' })).statusCode).toBe(401);
+    await trustDevice('lina', 'childA');
+    await trustDevice('ben', 'childB');
+    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'lina', pin: '1234', deviceId: deviceIdFor('childA') }, 'childA')).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'ben', pin: '5678', deviceId: deviceIdFor('childB') }, 'childB')).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'lina', pin: '0000', deviceId: deviceIdFor('childA') })).statusCode).toBe(401);
   });
 
   it('Freundschaft braucht Kind- UND Elternfreigabe auf beiden Seiten', async () => {
