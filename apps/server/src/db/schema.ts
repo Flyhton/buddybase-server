@@ -20,6 +20,7 @@ export const accounts = pgTable('accounts', {
   pinHash: text('pin_hash'),
   parentAccountId: text('parent_account_id'),
   grade: bigint('grade', { mode: 'number' }).notNull().default(4),
+  emailVerified: boolean('email_verified').notNull().default(false),
   avatar: text('avatar').notNull().default('🦊'),
   timezone: text('timezone').notNull().default('Europe/Berlin'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
@@ -96,6 +97,25 @@ export const timeBonuses = pgTable('time_bonuses', {
   note: text('note'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 }, (table) => [index('idx_time_bonuses_account_day').on(table.accountId, table.day)]);
+
+export const pairingCodes = pgTable('pairing_codes', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull(),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  attempts: bigint('attempts', { mode: 'number' }).notNull().default(0),
+  usedAt: bigint('used_at', { mode: 'number' }),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}, (table) => [index('idx_pairing_codes_account').on(table.accountId)]);
+
+export const emailVerifications = pgTable('email_verifications', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull(),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  attempts: bigint('attempts', { mode: 'number' }).notNull().default(0),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}, (table) => [index('idx_email_verifications_account').on(table.accountId)]);
 
 export const auditLog = pgTable('audit_log', {
   id: text('id').primaryKey(),

@@ -3,6 +3,7 @@ import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomV
 import { api, del, post, put, patch } from './api';
 import { Landing } from './Landing';
 import { AvatarSelect } from './AvatarSelect';
+import { OnboardingFlow } from './OnboardingFlow';
 
 interface Overview {
   parent: PublicAccount;
@@ -61,6 +62,7 @@ export function App() {
   const [auditEntries, setAuditEntries] = useState<AuditEntryView[]>([]);
   const [search, setSearch] = useState('');
   const [familyPaused, setFamilyPaused] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -197,6 +199,20 @@ export function App() {
   };
 
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+
+  const onboardingActive = Boolean(account) && !onboardingDismissed && (
+    account?.emailVerified === false || (overview !== null && overview.children.length === 0)
+  );
+
+  if (account && onboardingActive) {
+    return (
+      <OnboardingFlow
+        email={account.email ?? ''}
+        displayName={account.displayName}
+        onFinish={() => { setOnboardingDismissed(true); void load(); }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-surface">

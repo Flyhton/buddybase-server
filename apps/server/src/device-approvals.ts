@@ -3,7 +3,7 @@ import { and, eq, lt } from 'drizzle-orm';
 import { db } from './db/client.js';
 import { accounts, deviceApprovals, trustedDevices } from './db/schema.js';
 import { hashSecret, id, now, verifySecret } from './crypto.js';
-import { trySendMail } from './mail.js';
+import { trySendMail, emailLayout, codeBlockHtml } from './mail.js';
 import type { AccountRow } from './auth.js';
 
 const APPROVAL_TTL_MS = 10 * 60 * 1000;
@@ -11,6 +11,19 @@ const MAX_ATTEMPTS = 8;
 
 export function deviceIdHash(deviceId: string): string {
   return crypto.createHash('sha256').update(deviceId).digest('hex');
+}
+
+/** Values-Objekt für trusted_devices (auch für Onboarding-Kopplung genutzt). */
+export function TrustedDeviceInsert(accountId: string, deviceIdHashValue: string, label?: string, approvedBy?: string | null) {
+  return {
+    id: id('dev'),
+    accountId,
+    deviceIdHash: deviceIdHashValue,
+    label: label?.trim() || 'Bestätigtes Gerät',
+    approvedBy: approvedBy ?? null,
+    createdAt: now(),
+    lastSeenAt: now(),
+  };
 }
 
 export async function isTrustedDevice(accountId: string, deviceId: string): Promise<boolean> {
@@ -57,12 +70,22 @@ export async function createDeviceApproval(child: AccountRow, deviceId: string, 
     `Gerät: ${label}`,
     '',
     `Bestätigungscode: ${code}`,
-    `Der Code ist 10 Minuten gültig.`,
+    'Der Code ist 10 Minuten gültig.',
     '',
-    'Gib diesen Code nur ein, wenn du den Login selbst erwartest. Wenn du das nicht warst, ignoriere diese E-Mail und ändere den PIN des Kindes im Eltern-Dashboard.',
+    'Gib diesen Code nur ein, wenn du den Login selbst erwartest. Wenn du das nicht warst, ignoriere diese E-Mail und ändere die PIN des Kindes im Eltern-Dashboard.',
   ].join('\n');
-
-  await trySendMail({ to: parent.email, subject, text });
+  const html = emailLayout({
+    title: 'Neues Gerät bestätigen',
+    bodyHtml: `
+      <p>Hallo ${parent.displayName},</p>
+      <p>für <strong>${child.displayName}</strong> (@${child.username}) wurde ein Login auf einem neuen Gerät angefragt:</p>
+      <p style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#3c4947;">Gerät: ${label}</p>
+      ${codeBlockHtml(code, '6-stelliger Bestätigungscode')}
+      <p>Der Code ist <strong>10 Minuten</strong> gültig.</p>
+      <p style="background:#f1f4f7;border-radius:8px;padding:12px;font-size:13px;">Gib diesen Code nur ein, wenn du den Login selbst erwartest. Wenn du das nicht warst, ignoriere diese E-Mail und <strong>ändere die PIN des Kindes</strong> im Eltern-Dashboard.</p>
+    `,
+  });
+  await trySendMail({ to: parent.email, subject, text, html });
   return { approvalId: approval.id, expiresAt: approval.expiresAt };
 }
 

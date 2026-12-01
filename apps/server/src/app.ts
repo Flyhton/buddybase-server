@@ -21,7 +21,10 @@ import { enforceLimits, type EnforcedSession } from './enforcement.js';
 import { notifyParents, trySendMail } from './mail.js';
 import { getRules, getUsageStatus, setRules, setPaused, startSession, endSession, tickSession, getFeatureStatus } from './usage.js';
 import { grantBonus, startBonusTask, submitBonusTask } from './bonus.js';
+import { mailConfigured } from './mail.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
+import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode } from './onboarding.js';
+import { verifyEmailSchema } from '@kidsplace/shared';
 import { eq } from 'drizzle-orm';
 
 const errorCodes: Record<string, number> = {
@@ -35,6 +38,7 @@ const errorCodes: Record<string, number> = {
   APPROVAL_NOT_FOUND: 404, APPROVAL_EXPIRED: 410, DEVICE_MISMATCH: 403,
   APPROVAL_LOCKED: 429, INVALID_CODE: 401, PARENT_EMAIL_MISSING: 400,
   NO_PARENT: 400, DEVICE_NOT_FOUND: 404, BLOCKED: 403,
+  REQUESTS_BLOCKED: 403, EMAIL_NOT_VERIFIED: 403, RESEND_COOLDOWN: 429,
 };
 
 async function assertUsageAllowed(account: AccountRow): Promise<void> {
@@ -103,7 +107,11 @@ export async function buildApp(): Promise<FastifyInstance> {
           return;
         }
         const trusted = await isTrustedDevice(account.id, deviceId);
-        if (!trusted) {
+        if (!trusted && input.pairingCode) {
+          // Eltern-Kopplungscode aus dem Onboarding: Gerät sofort vertrauen.
+          await consumePairingCode(account, input.pairingCode, deviceId, input.deviceLabel);
+        }
+        if (!trusted && !input.pairingCode) {
           const approval = await createDeviceApproval(account, deviceId, input.deviceLabel);
           await reply.code(202).send({
             approvalRequired: true,
@@ -186,10 +194,57 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.post('/api/parent/children', { preHandler: requireAdult }, async (request, reply) => {
     try {
+      const parent = currentAccount(request);
+      // Verifikations-Gate nur mit konfiguriertem Mailversand (Self-Hosting ohne SMTP wird nicht blockiert).
+      if (!parent.emailVerified && mailConfigured()) throw new Error('EMAIL_NOT_VERIFIED');
       const input = createChildSchema.parse(request.body);
-      const child = await createChild(currentAccount(request), input);
-      await audit(currentAccount(request).id, 'child.created', `child:${input.displayName}`);
+      const child = await createChild(parent, input);
+      await audit(parent.id, 'child.created', `child:${input.displayName}`);
       await reply.code(201).send({ child: publicAccount(child) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/auth/username-available', async (request, reply) => {
+    try {
+      const query = (request.query ?? {}) as { name?: string };
+      const name = (query.name ?? '').trim().toLowerCase();
+      if (name.length < 2 || name.length > 40) throw new Error('BAD_REQUEST');
+      const rows = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.username, name));
+      await reply.send({ available: rows.length === 0 });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/verify-email', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const input = verifyEmailSchema.parse(request.body);
+      await confirmEmailVerification(currentAccount(request), input.code);
+      const account = currentAccount(request);
+      await audit(account.id, 'email.verified', `account:${account.displayName}`);
+      await reply.send({ ok: true, account: publicAccount((await db.select().from(accounts).where(eq(accounts.id, account.id)))[0]!) });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/auth/resend-verification', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const account = currentAccount(request);
+      if (account.emailVerified) {
+        await reply.send({ ok: true, alreadyVerified: true });
+        return;
+      }
+      const result = await createEmailVerification(account);
+      await reply.send({ ok: true, maskedEmail: result.maskedEmail, expiresAt: result.expiresAt, cooldownSeconds: result.cooldownSeconds });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.post('/api/parent/children/:id/pairing-code', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      const result = await createPairingCode(child);
+      await audit(parent.id, 'pairing.created', `child:${child.displayName}`);
+      await reply.send(result);
     } catch (error) { fail(reply, error); }
   });
 

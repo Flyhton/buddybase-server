@@ -17,8 +17,10 @@ export function publicAccount(account: AccountRow): PublicAccount {
     accountType: account.accountType,
     displayName: account.displayName,
     username: account.username,
+    email: account.email,
     parentAccountId: account.parentAccountId,
     avatar: account.avatar,
+    emailVerified: account.emailVerified,
     createdAt: account.createdAt,
   };
 }
@@ -37,6 +39,7 @@ export async function registerAdult(input: { email: string; password: string; di
     pinHash: null,
     parentAccountId: null,
     grade: 13,
+    emailVerified: false,
     avatar: '🦊',
     timezone: 'Europe/Berlin',
     createdAt: now(),
@@ -59,6 +62,7 @@ export async function createChild(parent: AccountRow, input: { displayName: stri
     passwordHash: null,
     pinHash: hashSecret(input.pin),
     parentAccountId: parent.id,
+    emailVerified: true,
     avatar: input.avatar,
     grade: input.grade,
     timezone: input.timezone,

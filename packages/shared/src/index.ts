@@ -12,6 +12,23 @@ export const registerAdultSchema = z.object({
   displayName: z.string().trim().min(2).max(60),
 });
 
+export const verifyEmailSchema = z.object({
+  code: z.string().regex(/^\d{6}$/),
+});
+
+export const pairingLoginSchema = z.object({
+  code: z.string().regex(/^\d{6}$/),
+});
+
+export const pairingCodeView = {
+  code: z.string(),
+  expiresAt: z.number(),
+};
+
+export const usernameAvailableSchema = z.object({
+  name: z.string().trim().min(2).max(40),
+});
+
 export const loginSchema = z.object({
   kind: z.enum(['adult', 'child']),
   email: z.email().max(200).optional(),
@@ -20,6 +37,7 @@ export const loginSchema = z.object({
   pin: z.string().regex(/^\d{4,10}$/).optional(),
   deviceId: z.string().trim().min(8).max(128).optional(),
   deviceLabel: z.string().trim().min(1).max(120).optional(),
+  pairingCode: z.string().regex(/^\d{6}$/).optional(),
 });
 
 export const AVATARS = ['🦊', '🐼', '🐯', '🐰', '🐸', '🐧', '🦁', '🐨', '🐥', '🐳', '🦖', '🚀', '⭐', '🌈', '🍀', '🎮'] as const;
@@ -126,9 +144,16 @@ export interface PublicAccount {
   accountType: AccountType;
   displayName: string;
   username: string;
+  email: string | null;
   parentAccountId: string | null;
   avatar: string;
+  emailVerified: boolean;
   createdAt: number;
+}
+
+export interface PairingCodeView {
+  code: string;
+  expiresAt: number;
 }
 
 export interface ScreenTimeRules {

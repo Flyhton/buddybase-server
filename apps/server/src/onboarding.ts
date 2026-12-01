@@ -1,0 +1,170 @@
+import crypto from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import type { PairingCodeView } from '@kidsplace/shared';
+import { db } from './db/client.js';
+import { accounts, deviceApprovals, emailVerifications, pairingCodes, trustedDevices } from './db/schema.js';
+import { hashSecret, id, now, verifySecret } from './crypto.js';
+import { trySendMail, emailLayout, codeBlockHtml } from './mail.js';
+import { deviceIdHash, TrustedDeviceInsert } from './device-approvals.js';
+import type { AccountRow } from './auth.js';
+
+const CODE_TTL_MS = 10 * 60 * 1000;
+const PAIRING_TTL_MS = 15 * 60 * 1000;
+const MAX_ATTEMPTS = 8;
+const RESEND_COOLDOWN_SECONDS = 60;
+
+function sixDigitCode(): string {
+  return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+}
+
+function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  if (!name || !domain) return email;
+  const visible = name.slice(0, 1);
+  return `${visible}${'*'.repeat(Math.max(1, name.length - 2))}${name.slice(-1)}@${domain}`;
+}
+
+/* ------------------------- E-Mail-Verifikation ------------------------- */
+
+export async function createEmailVerification(account: AccountRow): Promise<{ maskedEmail: string; expiresAt: number; cooldownSeconds: number }> {
+  if (!account.email) throw new Error('PARENT_EMAIL_MISSING');
+  const recent = await db.select().from(emailVerifications)
+    .where(and(eq(emailVerifications.accountId, account.id)));
+  const latest = recent.sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (latest && latest.createdAt + RESEND_COOLDOWN_SECONDS * 1000 > now()) {
+    throw new Error('RESEND_COOLDOWN');
+  }
+  await db.delete(emailVerifications).where(eq(emailVerifications.accountId, account.id));
+
+  const code = sixDigitCode();
+  const row = {
+    id: id('emv'),
+    accountId: account.id,
+    codeHash: hashSecret(code),
+    expiresAt: now() + CODE_TTL_MS,
+    attempts: 0,
+    createdAt: now(),
+  };
+  await db.insert(emailVerifications).values(row);
+
+  await trySendMail({
+    to: account.email,
+    subject: 'BuddyBase: Sicherheits-Code zur E-Mail-Bestätigung',
+    text: [
+      `Hallo ${account.displayName},`,
+      '',
+      'dein BuddyBase-Elternkonto wartet auf die Bestätigung deiner E-Mail-Adresse.',
+      '',
+      `Sicherheits-Code: ${code}`,
+      'Der Code ist 10 Minuten gültig.',
+      '',
+      'Warum diese Verifikation wichtig ist: Sie schützt die Freigaben deines Kindes und stellt sicher, dass Fremde niemals Geräte koppeln oder Sprachräume betreten können.',
+      '',
+      'Absender dieser E-Mail ist auth@buddy-base.de. Bitte prüfe auch den Spam-Ordner.',
+    ].join('\n'),
+    html: emailLayout({
+      title: 'Sicherheits-Code bestätigen',
+      bodyHtml: `
+        <p>Hallo ${account.displayName},</p>
+        <p>dein BuddyBase-Elternkonto wartet auf die Bestätigung deiner E-Mail-Adresse. <strong>Gib diesen Code nur ein, wenn du die Registrierung selbst gestartet hast.</strong></p>
+        ${codeBlockHtml(code, '6-stelliger Sicherheits-Code')}
+        <p>Der Code ist <strong>10 Minuten</strong> gültig. Offizieller Absender: <strong>auth@buddy-base.de</strong> — bitte prüfe auch den Spam-Ordner.</p>
+        <p style="background:#f1f4f7;border-radius:8px;padding:12px;font-size:13px;">Warum diese Verifikation wichtig ist: Sie schützt die Freigaben deines Kindes und stellt sicher, dass Fremde niemals Geräte koppeln oder Sprachräume betreten können.</p>
+      `,
+    }),
+  });
+  return { maskedEmail: maskEmail(account.email), expiresAt: row.expiresAt, cooldownSeconds: RESEND_COOLDOWN_SECONDS };
+}
+
+export async function confirmEmailVerification(account: AccountRow, code: string): Promise<void> {
+  const rows = await db.select().from(emailVerifications).where(eq(emailVerifications.accountId, account.id));
+  const latest = rows.sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!latest) throw new Error('APPROVAL_NOT_FOUND');
+  if (latest.expiresAt < now()) {
+    await db.delete(emailVerifications).where(eq(emailVerifications.id, latest.id));
+    throw new Error('APPROVAL_EXPIRED');
+  }
+  if (latest.attempts >= MAX_ATTEMPTS) {
+    await db.delete(emailVerifications).where(eq(emailVerifications.id, latest.id));
+    throw new Error('APPROVAL_LOCKED');
+  }
+  if (!verifySecret(code, latest.codeHash)) {
+    await db.update(emailVerifications).set({ attempts: latest.attempts + 1 }).where(eq(emailVerifications.id, latest.id));
+    throw new Error('INVALID_CODE');
+  }
+  await db.delete(emailVerifications).where(eq(emailVerifications.id, latest.id));
+  await db.update(accounts).set({ emailVerified: true }).where(eq(accounts.id, account.id));
+}
+
+/* --------------------- Eltern-Kopplungscode (Gerät) --------------------- */
+
+export async function createPairingCode(child: AccountRow): Promise<PairingCodeView> {
+  await db.delete(pairingCodes).where(eq(pairingCodes.accountId, child.id));
+  const code = sixDigitCode();
+  const row = {
+    id: id('prc'),
+    accountId: child.id,
+    codeHash: hashSecret(code),
+    expiresAt: now() + PAIRING_TTL_MS,
+    attempts: 0,
+    createdAt: now(),
+  };
+  await db.insert(pairingCodes).values(row);
+
+  if (child.parentAccountId) {
+    const [parent] = await db.select().from(accounts).where(eq(accounts.id, child.parentAccountId));
+    if (parent?.email) {
+      await trySendMail({
+        to: parent.email,
+        subject: `BuddyBase: Geräte-Kopplungscode für ${child.displayName}`,
+        text: [
+          `Hallo ${parent.displayName},`,
+          '',
+          `du hast einen Geräte-Kopplungscode für ${child.displayName} (@${child.username}) erstellt.`,
+          '',
+          `Kopplungscode: ${code}`,
+          'Der Code ist 15 Minuten gültig und kann nur einmal verwendet werden.',
+          '',
+          'Dein Kind gibt diesen Code im BuddyBase Windows-Client unter „Kind-Login mit Eltern-Code“ ein.',
+        ].join('\n'),
+        html: emailLayout({
+          title: `Geräte-Kopplungscode für ${child.displayName}`,
+          bodyHtml: `
+            <p>Hallo ${parent.displayName},</p>
+            <p>du hast einen Geräte-Kopplungscode für <strong>${child.displayName}</strong> (@${child.username}) erstellt.</p>
+            ${codeBlockHtml(code, '6-stelliger Kopplungscode')}
+            <p>Der Code ist <strong>15 Minuten</strong> gültig und kann nur einmal verwendet werden. Dein Kind gibt ihn im BuddyBase Windows-Client unter <strong>„Kind-Login mit Eltern-Code“</strong> ein.</p>
+          `,
+        }),
+      });
+    }
+  }
+  return { code, expiresAt: row.expiresAt };
+}
+
+export async function consumePairingCode(child: AccountRow, code: string, deviceId: string, deviceLabel?: string): Promise<void> {
+  const rows = await db.select().from(pairingCodes).where(eq(pairingCodes.accountId, child.id));
+  const active = rows
+    .filter((row) => !row.usedAt)
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!active) throw new Error('APPROVAL_NOT_FOUND');
+  if (active.expiresAt < now()) {
+    await db.delete(pairingCodes).where(eq(pairingCodes.id, active.id));
+    throw new Error('APPROVAL_EXPIRED');
+  }
+  if (active.attempts >= MAX_ATTEMPTS) {
+    await db.delete(pairingCodes).where(eq(pairingCodes.id, active.id));
+    throw new Error('APPROVAL_LOCKED');
+  }
+  if (!verifySecret(code, active.codeHash)) {
+    await db.update(pairingCodes).set({ attempts: active.attempts + 1 }).where(eq(pairingCodes.id, active.id));
+    throw new Error('INVALID_CODE');
+  }
+  await db.update(pairingCodes).set({ usedAt: now() }).where(eq(pairingCodes.id, active.id));
+  const hash = deviceIdHash(deviceId);
+  await db.delete(trustedDevices).where(and(eq(trustedDevices.accountId, child.id), eq(trustedDevices.deviceIdHash, hash)));
+  await db.insert(trustedDevices).values(TrustedDeviceInsert(child.id, hash, deviceLabel));
+}
+
+/* -------------------------------- Exports -------------------------------- */
+export { PAIRING_TTL_MS };
