@@ -3,6 +3,7 @@ import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomV
 import { api, del, formatSeconds, post, put, patch } from './api';
 import { AVATARS } from '@kidsplace/shared';
 import { Landing } from './Landing';
+import { AvatarSelect } from './AvatarSelect';
 
 interface Overview {
   parent: PublicAccount;
@@ -309,11 +310,7 @@ export function App() {
                 <label>Benutzername<input value={newChild.username} onChange={(e) => setNewChild({ ...newChild, username: e.target.value })} required /></label>
                 <label>PIN<input value={newChild.pin} onChange={(e) => setNewChild({ ...newChild, pin: e.target.value })} required pattern="\d{4,10}" /></label>
                 <label>Avatar
-                  <div className="avatar-picker" role="radiogroup" aria-label="Avatar auswählen">
-                    {AVATARS.map((a) => (
-                      <button key={a} type="button" className={newChild.avatar === a ? 'avatar-option active' : 'avatar-option'} onClick={() => setNewChild({ ...newChild, avatar: a })} aria-label={`Avatar ${a}`}>{a}</button>
-                    ))}
-                  </div>
+                  <AvatarSelect value={newChild.avatar} onSelect={(avatar) => setNewChild({ ...newChild, avatar })} />
                 </label>
                 <button type="submit" disabled={busy}>Kind anlegen</button>
               </form>
@@ -496,11 +493,7 @@ function ChildCard({ child, run }: { child: ChildProfile; run: (action: () => Pr
       {open && (
         <div className="stack">
           <label>Avatar
-            <div className="avatar-picker" role="radiogroup" aria-label="Avatar auswählen">
-              {AVATARS.map((a) => (
-                <button key={a} type="button" className={(child.avatar || '🦊') === a ? 'avatar-option active' : 'avatar-option'} onClick={() => void run(() => patch(`/parent/children/${child.id}/avatar`, { avatar: a }))} aria-label={`Avatar ${a}`}>{a}</button>
-              ))}
-            </div>
+            <AvatarSelect value={child.avatar} onSelect={(avatar) => void run(() => patch(`/parent/children/${child.id}/avatar`, { avatar }))} />
           </label>
           <div className="inline-fields">
             <label>Minuten pro Tag (App gesamt)<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></label>
