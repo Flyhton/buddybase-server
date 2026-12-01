@@ -63,6 +63,8 @@ export function App() {
   const [search, setSearch] = useState('');
   const [familyPaused, setFamilyPaused] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -610,6 +612,35 @@ export function App() {
                     <button className="font-label-md text-label-md text-secondary hover:text-on-secondary-fixed-variant flex items-center gap-1" type="button" onClick={() => void run(() => post('/auth/logout')).then(() => setAccount(null))}>
                       Abmelden <span className="material-symbols-outlined text-[16px]">logout</span>
                     </button>
+                  </div>
+                  <div className="mt-space-md rounded-xl border border-error-container bg-error-container/40 p-space-md flex flex-col gap-2">
+                    <div className="flex items-center gap-1.5 text-secondary">
+                      <span className="material-symbols-outlined text-[20px]">warning</span>
+                      <span className="font-label-md text-label-md font-bold">Gefahrenzone</span>
+                    </div>
+                    <p className="font-body-sm text-body-sm text-on-surface-variant">
+                      Konto samt aller Kinderprofile, Regeln, Freundschaften und Nachrichten <strong>endgültig löschen</strong> (DSGVO Art. 17). Kann nicht widerrufen werden.
+                    </p>
+                    {!deleteOpen ? (
+                      <button type="button" className="self-start px-3 py-2 rounded-xl bg-secondary-container text-on-secondary font-label-sm text-label-sm shadow-[0_3px_0_#8c1712] hover:bg-secondary transition-all active:translate-y-[2px]" onClick={() => setDeleteOpen(true)}>
+                        Konto löschen …
+                      </button>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <input className="bb-input" type="password" placeholder="Master-Passwort bestätigen" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} />
+                        <div className="flex gap-2">
+                          <button type="button" className="px-3 py-2 rounded-xl bg-secondary-container text-on-secondary font-label-sm text-label-sm shadow-[0_3px_0_#8c1712] hover:bg-secondary transition-all active:translate-y-[2px] disabled:opacity-50" disabled={deletePassword.length < 8} onClick={() => {
+                            if (!window.confirm('WIRKLICH löschen? Alle Kinderprofile, Regeln, Freundschaften und Nachrichten werden endgültig entfernt. Diese Aktion kann nicht widerrufen werden.')) return;
+                            void run(async () => {
+                              await api('/parent/account', { method: 'DELETE', body: JSON.stringify({ password: deletePassword }) });
+                              setAccount(null);
+                              setOverview(null);
+                            });
+                          }}>Endgültig löschen</button>
+                          <button type="button" className="px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant font-label-sm text-label-sm hover:bg-surface-container-high transition-all" onClick={() => { setDeleteOpen(false); setDeletePassword(''); }}>Abbrechen</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

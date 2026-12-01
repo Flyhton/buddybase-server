@@ -24,6 +24,7 @@ import { grantBonus, startBonusTask, submitBonusTask } from './bonus.js';
 import { mailConfigured } from './mail.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
 import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode } from './onboarding.js';
+import { deleteParentAccount } from './account-cleanup.js';
 import { verifyEmailSchema } from '@kidsplace/shared';
 import { eq } from 'drizzle-orm';
 
@@ -39,6 +40,7 @@ const errorCodes: Record<string, number> = {
   APPROVAL_LOCKED: 429, INVALID_CODE: 401, PARENT_EMAIL_MISSING: 400,
   NO_PARENT: 400, DEVICE_NOT_FOUND: 404, BLOCKED: 403,
   REQUESTS_BLOCKED: 403, EMAIL_NOT_VERIFIED: 403, RESEND_COOLDOWN: 429,
+  INVALID_CREDENTIALS: 401, MISSING_CREDENTIALS: 400,
 };
 
 async function assertUsageAllowed(account: AccountRow): Promise<void> {
@@ -349,8 +351,33 @@ export async function buildApp(): Promise<FastifyInstance> {
     } catch (error) { fail(reply, error); }
   });
 
-  app.get('/api/parent/audit', { preHandler: requireAdult }, async (request, reply) => {
+  /** DSGVO Art. 17: Elternkonto inkl. aller Kinderprofile endgültig löschen. */
+  app.delete('/api/parent/account', { preHandler: requireAdult }, async (request, reply) => {
     try {
+      const parent = currentAccount(request);
+      const body = (request.body ?? {}) as { password?: string };
+      if (!body.password) throw new Error('MISSING_CREDENTIALS');
+      const removedIds = await deleteParentAccount(parent, body.password);
+
+      // Live-Sessions hart trennen (Kinder-WS, Voice) und Präsenz räumen
+      for (const [connectionId, session] of [...sockets.entries()]) {
+        if (!removedIds.includes(session.accountId)) continue;
+        const voiceRoomId = voiceSessions.get(session.accountId);
+        if (voiceRoomId) {
+          await removeVoiceParticipant(voiceRoomId, session.accountId).catch(() => {});
+          voiceSessions.delete(session.accountId);
+        }
+        try { session.socket.close(4404, 'Konto gelöscht'); } catch { /* ignore */ }
+        sockets.delete(connectionId);
+        void endSession(connectionId);
+        await cache.del(presenceKey(session.accountId));
+      }
+      await destroySession(request, reply);
+      await reply.send({ ok: true, deletedAccounts: removedIds.length });
+    } catch (error) { fail(reply, error); }
+  });
+
+  app.get('/api/parent/audit', { preHandler: requireAdult }, async (request, reply) => {    try {
       const parent = currentAccount(request);
       const children = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.parentAccountId, parent.id));
       const childIds = new Set(children.map((child) => child.id));
