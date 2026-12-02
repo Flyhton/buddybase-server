@@ -273,3 +273,39 @@ describe('Freigabe-Reihenfolge, Räume, Familie und Lernbonus', () => {
     expect(correct.json().bonusMinutes).toBe(5);
   });
 });
+
+describe('Familien-Onboarding im Client', () => {
+  it('registriert eine Familie, legt ein Kind an, koppelt den PC und meldet das Kind an', async () => {
+    const reg = await call('POST', '/api/auth/register-adult', {
+      email: 'neu@example.com', password: 'passwort123', displayName: 'Neu Eltern', familyName: 'Familie Neu',
+    }, 'newParent');
+    expect(reg.statusCode).toBe(201);
+
+    const child = await call('POST', '/api/parent/children', {
+      displayName: 'Nora', username: 'nora', pin: '4321', timezone: 'Europe/Berlin', grade: 3,
+    }, 'newParent');
+    expect(child.statusCode).toBe(201);
+    const childId = child.json().child.id as string;
+
+    const rules = await call('PUT', `/api/parent/children/${childId}/screen-time`, {
+      dailyMinutes: 90,
+      windows: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '07:00', end: '20:30' }],
+      blockStrangers: true,
+      pttRequired: false,
+      timezone: 'Europe/Berlin',
+    }, 'newParent');
+    expect(rules.statusCode).toBe(200);
+
+    const pairing = await call('POST', `/api/parent/children/${childId}/pairing-code`, undefined, 'newParent');
+    expect(pairing.statusCode).toBe(200);
+    const code = pairing.json().code as string;
+    expect(code).toMatch(/^\d{6}$/);
+
+    await trustDevice('nora', 'childN');
+    const login = await call('POST', '/api/auth/login', {
+      kind: 'child', username: 'nora', pin: '4321', deviceId: deviceIdFor('childN'), deviceLabel: 'Test PC', pairingCode: code,
+    }, 'childN');
+    expect(login.statusCode).toBe(200);
+    expect(login.json().account.username).toBe('nora');
+  });
+});
