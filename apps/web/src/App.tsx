@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
 import { api, del, post, put, patch } from './api';
-import { Landing } from './Landing';
+import { AuthScreen } from './AuthScreen';
 import { AvatarSelect } from './AvatarSelect';
 import { OnboardingFlow } from './OnboardingFlow';
 import { BuddyBaseLogo, BuddyBaseIcon } from './branding/BuddyBaseLogo';
@@ -52,7 +52,6 @@ export function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [showLanding, setShowLanding] = useState(true);
   const [familyName, setFamilyName] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [newChild, setNewChild] = useState({ displayName: '', username: '', pin: '', avatar: '🦊', grade: 4 });
@@ -140,19 +139,22 @@ export function App() {
     }
   };
 
-  if (!account && showLanding) {
-    return (
-      <Landing
-        onParent={() => { setShowLanding(false); setAuthMode('register'); }}
-        onKids={() => { window.location.href = (import.meta.env.VITE_CLIENT_URL as string | undefined) ?? 'https://buddy-base.de/kids#download'; }}
-      />
-    );
-  }
-
   if (!account) {
     return (
-      <div className="min-h-screen grid place-items-center bg-surface p-6">
-        <form className="w-full max-w-md bg-surface-container-lowest rounded-2xl p-6 shadow-[0_4px_20px_rgba(24,28,30,0.06)] flex flex-col gap-3.5" onSubmit={(event: FormEvent) => {
+      <AuthScreen
+        authMode={authMode}
+        setAuthMode={setAuthMode}
+        email={email}
+        setEmail={setEmail}
+        password={password}
+        setPassword={setPassword}
+        familyName={familyName}
+        setFamilyName={setFamilyName}
+        displayName={displayName}
+        setDisplayName={setDisplayName}
+        error={error}
+        busy={busy}
+        onSubmit={(event: FormEvent) => {
           event.preventDefault();
           void run(async () => {
             const result = authMode === 'register'
@@ -161,28 +163,8 @@ export function App() {
             setAccount(result.account);
             await load();
           });
-        }}>
-          <div className="flex items-center gap-2.5">
-            <BuddyBaseLogo theme="light" size={40} />
-          </div>
-          <div className="flex bg-surface-container-low rounded-xl p-1 gap-1">
-            <button type="button" className={`flex-1 py-2 rounded-lg font-label-sm text-label-sm transition-all ${authMode === 'login' ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`} onClick={() => setAuthMode('login')}>Anmelden</button>
-            <button type="button" className={`flex-1 py-2 rounded-lg font-label-sm text-label-sm transition-all ${authMode === 'register' ? 'bg-surface-container-lowest text-on-surface shadow-sm' : 'text-on-surface-variant'}`} onClick={() => setAuthMode('register')}>Eltern registrieren</button>
-          </div>
-          {error && <div className="p-3 rounded-xl bg-error-container text-on-error-container font-label-sm text-label-sm">{error}</div>}
-          {authMode === 'register' && (
-            <>
-              <label className="bb-label">Name der Familie<input className="bb-input" value={familyName} onChange={(e) => setFamilyName(e.target.value)} required minLength={2} /></label>
-              <label className="bb-label">Dein Name<input className="bb-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} /></label>
-            </>
-          )}
-          <label className="bb-label">E-Mail<input className="bb-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-          <label className="bb-label">Passwort<input className="bb-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} /></label>
-          <button type="submit" disabled={busy} className="mt-1 w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-primary-container text-on-primary font-label-lg text-label-lg shadow-[0_3px_0_#005048] hover:bg-primary transition-all active:translate-y-[2px] active:shadow-[0_1px_0_#005048] disabled:opacity-50">
-            {authMode === 'register' ? 'Familie erstellen' : 'Anmelden'}
-          </button>
-        </form>
-      </div>
+        }}
+      />
     );
   }
 
