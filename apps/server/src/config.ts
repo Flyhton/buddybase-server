@@ -26,7 +26,7 @@ export const config = {
   host: process.env.HOST ?? '0.0.0.0',
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://kidsplace:kidsplace@localhost:5432/kidsplace',
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
-  sessionTtlSeconds: 30 * 24 * 60 * 60,
+  sessionTtlSeconds: 7 * 24 * 60 * 60,
   pepper: process.env.SESSION_PEPPER ?? 'dev-pepper-change-me',
   /** Erlaubte Browser-/Tauri-Origins, kommasepariert in CORS_ORIGINS. */
   corsOrigins: corsOrigins(),
@@ -34,6 +34,8 @@ export const config = {
   enforcementIntervalMs: Number(process.env.ENFORCEMENT_INTERVAL_MS ?? 10_000),
   livekit: {
     url: process.env.LIVEKIT_URL ?? '',
+    // Basis-URL fuer die Twirp-API (ohne /livekit-Pfad, der Client nutzt url).
+    apiUrl: process.env.LIVEKIT_API_URL ?? (process.env.LIVEKIT_URL ?? '').replace(/\/livekit\/?$/, ''),
     apiKey: process.env.LIVEKIT_API_KEY ?? '',
     apiSecret: process.env.LIVEKIT_API_SECRET ?? '',
   },

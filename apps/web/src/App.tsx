@@ -62,6 +62,7 @@ export function App() {
   const [deviceCounts, setDeviceCounts] = useState<Record<string, number>>({});
   const [auditEntries, setAuditEntries] = useState<AuditEntryView[]>([]);
   const [search, setSearch] = useState('');
+  const [familyNameDraft, setFamilyNameDraft] = useState('');
   const [familyPaused, setFamilyPaused] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -82,6 +83,10 @@ export function App() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (overview?.parent.familyName) setFamilyNameDraft(overview.parent.familyName);
+  }, [overview?.parent.familyName]);
 
   // Aktuell halten, damit Freigaben der Kinder und neue Räume ohne Reload auftauchen.
   useEffect(() => {
@@ -262,7 +267,7 @@ export function App() {
               <BuddyBaseIcon size={16} className="rounded-sm overflow-hidden" />
               <span className="font-mono-sm text-mono-sm text-on-surface-variant">{window.location.host}</span>
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-primary-container/15 text-primary text-[10px] font-bold">
-                <span className="bb-dot bg-primary-container" /> Zero-Knowledge
+                <span className="bb-dot bg-primary-container" /> TLS-verschlüsselt
               </span>
             </div>
             {children.length > 0 && (
@@ -321,15 +326,15 @@ export function App() {
                     </span>
                   </div>
                   <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">
-                    Willkommen im BuddyBase Eltern-Portal, {overview?.parent.displayName ?? account.displayName}
+                    Willkommen, {overview?.parent.familyName ?? `Familie ${overview?.parent.displayName ?? account.displayName}`}!
                   </h1>
                   <p className="font-body-md text-body-md text-on-surface-variant mt-space-xs leading-relaxed">
-                    Verwalte Zeitbudgets, verifiziere Freundschaftsanfragen und kontrolliere autorisierte Geräte{children.length > 0 ? ` für ${children.map((child) => child.displayName).join(' & ')}` : ''} zentral im Browser.
+                    Angemeldet als {overview?.parent.displayName ?? account.displayName}. Verwalte Zeitbudgets, verifiziere Freundschaftsanfragen und kontrolliere autorisierte Geräte{children.length > 0 ? ` für ${children.map((child) => child.displayName).join(' & ')}` : ''} zentral im Browser.
                   </p>
                   <div className="mt-space-md inline-flex items-center gap-space-xs px-space-md py-1.5 rounded-xl bg-surface-container-low text-on-surface-variant font-label-md text-label-md">
                     <span className="material-symbols-outlined text-primary text-[18px]">lock</span>
                     <span className="text-on-surface font-bold">Datenschutz-Garantie:</span>
-                    <span>Keine Einsicht in private Text- oder Sprachinhalte. E2E gesichert.</span>
+                    <span>Chats werden im Dashboard nicht angezeigt. Übertragung TLS/DTLS-verschlüsselt, Server in Deutschland.</span>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-space-sm">
@@ -344,6 +349,26 @@ export function App() {
                 </div>
               </div>
             </section>
+
+            {overview && overview.parent.familyNameConfirmed === false && (
+              <section className="mb-space-lg bg-tertiary-fixed/40 border border-tertiary-fixed rounded-2xl p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <strong className="font-headline-sm text-headline-sm text-on-surface">Familienname festlegen</strong>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant">Einmalig – danach nur noch über den Support änderbar.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input className="bb-input" value={familyNameDraft} onChange={(e) => setFamilyNameDraft(e.target.value)} placeholder="Familie Weber" />
+                  <button
+                    type="button"
+                    disabled={busy || familyNameDraft.trim().length < 2}
+                    className="px-4 py-2.5 rounded-xl bg-primary text-on-primary font-label-md text-label-md hover:bg-primary-container transition-all disabled:opacity-50"
+                    onClick={() => void run(() => put('/parent/family-name', { familyName: familyNameDraft.trim() }))}
+                  >
+                    Speichern
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* ===== Metric KPI Row ===== */}
             <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md mb-space-lg" id="kpi">
@@ -549,7 +574,7 @@ export function App() {
                     <span className="material-symbols-outlined text-[24px]">forum</span>
                     <h3 className="font-headline-sm text-headline-sm text-on-surface">Räume &amp; Warteräume</h3>
                   </div>
-                  {overview?.rooms.map((room) => (
+                  {(overview?.rooms ?? []).filter((room) => !room.system).map((room) => (
                     <div key={room.id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between mb-2">
                       <span className="font-label-md text-label-md text-on-surface">{room.type === 'voice' ? '🔊' : '#'} {room.name}</span>
                       <span className="font-mono-sm text-mono-sm text-outline">{room.type} · {room.memberCount} Mitglieder</span>
@@ -583,7 +608,7 @@ export function App() {
                     <div className="flex items-start gap-2">
                       <span className="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">check_circle</span>
                       <div className="flex flex-col">
-                        <span className="font-label-md text-label-md text-on-surface">Zero-Knowledge Sprachräume</span>
+                        <span className="font-label-md text-label-md text-on-surface">TLS-verschlüsselt Sprachräume</span>
                         <span className="font-body-sm text-body-sm text-on-surface-variant">Sprachdaten laufen verschlüsselt und werden nie gespeichert.</span>
                       </div>
                     </div>
@@ -872,6 +897,17 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
             <div>
               <span className="bb-label">App-Fenster (gilt für alles)</span>
               {windowEditor(windows, setWindows)}
+              <button
+                type="button"
+                className="mt-2 px-3 py-2 rounded-xl bg-tertiary-fixed/60 text-on-tertiary-fixed font-label-sm text-label-sm hover:bg-tertiary-fixed transition-all"
+                onClick={() => setWindows([
+                  { days: [1, 2, 3, 4, 5], start: '15:00', end: '19:30' },
+                  { days: [6, 0], start: '10:00', end: '12:30' },
+                  { days: [6, 0], start: '14:00', end: '20:00' },
+                ])}
+              >
+                Wochenend-Mittagspause einplanen
+              </button>
             </div>
             <div>
               <label className="flex items-center gap-2 font-label-sm text-label-sm text-on-surface-variant mb-1.5">

@@ -80,14 +80,23 @@ export async function listRooms(account: AccountRow): Promise<RoomView[]> {
   const counts = new Map<string, number>();
   for (const member of memberRows) counts.set(member.roomId, (counts.get(member.roomId) ?? 0) + 1);
   const myRooms = new Set(memberRows.filter((member) => member.accountId === account.id).map((member) => member.roomId));
-  return rows
+  const infoRoom: RoomView = {
+    id: 'sys_info',
+    name: 'BuddyBase Info',
+    type: 'text',
+    createdBy: 'system',
+    createdAt: 0,
+    memberCount: 0,
+    system: true,
+  };
+  return [infoRoom, ...rows
     .filter((room) => {
       if (room.type === 'dm') return myRooms.has(room.id);
       if (room.id.startsWith('fam_')) return myRooms.has(room.id);
       // Normale Text-/Voice-Räume gehören genau einer Familie.
       return Boolean(familyId) && room.familyId === familyId;
     })
-    .map((room) => toRoomView(room, counts.get(room.id) ?? 0));
+    .map((room) => toRoomView(room, counts.get(room.id) ?? 0))];
 }
 
 async function memberCount(roomId: string): Promise<number> {

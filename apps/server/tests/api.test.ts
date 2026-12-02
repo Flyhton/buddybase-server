@@ -334,3 +334,65 @@ describe('Kopplungscode im Eltern-Dashboard', () => {
     expect(foreign.statusCode).toBe(403);
   });
 });
+
+describe('Info-Kanal, Familienname und Login-Schutz', () => {
+  it('liefert FAQ, Aenderungen und To-Dos und schuetzt Eltern-To-Dos', async () => {
+    const info = await call('GET', '/api/info?lang=de', undefined, 'childA');
+    expect(info.statusCode).toBe(200);
+    expect(info.json().faq.length).toBeGreaterThan(2);
+    expect(info.json().changes.length).toBeGreaterThan(0);
+    expect(info.json().todos.parent.length).toBeGreaterThan(0);
+
+    const english = await call('GET', '/api/info?lang=en', undefined, 'childA');
+    expect(english.json().language).toBe('en');
+    expect(english.json().faq[0].question).toMatch(/How|Can|What/);
+
+    const childTodo = await call('POST', '/api/info/todos/child-avatar/toggle', undefined, 'childA');
+    expect(childTodo.statusCode).toBe(200);
+    const childList = childTodo.json().todos.child.find((todo: any) => todo.id === 'child-avatar');
+    expect(childList.done).toBe(true);
+
+    const parentTodo = await call('POST', '/api/info/todos/parent-verify-email/toggle', undefined, 'childA');
+    expect(parentTodo.statusCode).toBe(403);
+
+    const rooms = (await call('GET', '/api/rooms', undefined, 'childA')).json();
+    expect(rooms.rooms.some((room: any) => room.id === 'sys_info' && room.system === true)).toBe(true);
+  });
+
+  it('speichert den Familiennamen einmalig bei der Registrierung', async () => {
+    const reg = await call('POST', '/api/auth/register-adult', {
+      email: 'familie@example.com', password: 'passwort123', displayName: 'Florian Damm', familyName: 'Familie Damm',
+    }, 'familyParent');
+    expect(reg.statusCode).toBe(201);
+    expect(reg.json().account.familyName).toBe('Familie Damm');
+    expect(reg.json().account.familyNameConfirmed).toBe(true);
+
+    const derived = await call('POST', '/api/auth/register-adult', {
+      email: 'familie2@example.com', password: 'passwort123', displayName: 'Anna Schmidt',
+    }, 'familyParent2');
+    expect(derived.statusCode).toBe(201);
+    expect(derived.json().account.familyName).toBe('Familie Schmidt');
+    expect(derived.json().account.familyNameConfirmed).toBe(false);
+
+    const renamed = await call('PUT', '/api/parent/family-name', { familyName: 'Familie Schmidt-Weber' }, 'familyParent2');
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().account.familyName).toBe('Familie Schmidt-Weber');
+
+    const locked = await call('PUT', '/api/parent/family-name', { familyName: 'Familie Anders' }, 'familyParent2');
+    expect(locked.statusCode).toBe(409);
+  });
+
+  it('sperrt Login nach zu vielen Fehlversuchen', async () => {
+    await call('POST', '/api/auth/register-adult', {
+      email: 'lock@example.com', password: 'passwort123', displayName: 'Lock Test',
+    }, 'lockParent');
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const wrong = await call('POST', '/api/auth/login', { kind: 'adult', email: 'lock@example.com', password: 'falsch123' });
+      expect(wrong.statusCode).toBe(401);
+    }
+    const locked = await call('POST', '/api/auth/login', { kind: 'adult', email: 'lock@example.com', password: 'passwort123' });
+    expect(locked.statusCode).toBe(429);
+    expect(locked.json().code).toBe('LOGIN_LOCKED');
+  });
+});

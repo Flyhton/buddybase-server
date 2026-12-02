@@ -14,7 +14,7 @@ let roomService: RoomServiceClient | null = null;
 function getRoomService(): RoomServiceClient | null {
   if (!livekitConfigured()) return null;
   if (!roomService) {
-    roomService = new RoomServiceClient(config.livekit.url, config.livekit.apiKey, config.livekit.apiSecret);
+    roomService = new RoomServiceClient(config.livekit.apiUrl || config.livekit.url, config.livekit.apiKey, config.livekit.apiSecret);
   }
   return roomService;
 }

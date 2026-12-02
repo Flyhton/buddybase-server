@@ -22,10 +22,19 @@ export function publicAccount(account: AccountRow): PublicAccount {
     avatar: account.avatar,
     emailVerified: account.emailVerified,
     createdAt: account.createdAt,
+    familyName: account.familyName ?? null,
+    familyNameConfirmed: account.familyNameConfirmed,
   };
 }
 
-export async function registerAdult(input: { email: string; password: string; displayName: string }): Promise<AccountRow> {
+/** Leitet aus „Florian Damm" den Familiennamen „Familie Damm" ab. */
+function deriveFamilyName(displayName: string): string {
+  const parts = displayName.trim().split(/\s+/).filter(Boolean);
+  const last = parts.length > 1 ? parts[parts.length - 1]! : parts[0] ?? displayName.trim();
+  return `Familie ${last}`;
+}
+
+export async function registerAdult(input: { email: string; password: string; displayName: string; familyName?: string }): Promise<AccountRow> {
   const existing = await db.select().from(accounts).where(eq(accounts.email, input.email.toLowerCase()));
   if (existing.length) throw new Error('EMAIL_TAKEN');
 
@@ -33,6 +42,8 @@ export async function registerAdult(input: { email: string; password: string; di
     id: id('acc'),
     accountType: 'adult',
     displayName: input.displayName,
+    familyName: input.familyName?.trim() || deriveFamilyName(input.displayName),
+    familyNameConfirmed: Boolean(input.familyName?.trim()),
     username: await uniqueUsername(normalizeUsername(input.email.split('@')[0] ?? 'eltern')),
     email: input.email.toLowerCase(),
     passwordHash: hashSecret(input.password),
@@ -57,6 +68,8 @@ export async function createChild(parent: AccountRow, input: { displayName: stri
     id: id('acc'),
     accountType: 'child',
     displayName: input.displayName,
+    familyName: null,
+    familyNameConfirmed: false,
     username,
     email: null,
     passwordHash: null,

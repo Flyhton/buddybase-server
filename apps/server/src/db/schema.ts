@@ -14,6 +14,9 @@ export const accounts = pgTable('accounts', {
   id: text('id').primaryKey(),
   accountType: accountType('account_type').notNull(),
   displayName: text('display_name').notNull(),
+  /** Einmalig gesetzter Familienname (nur Elternkonten). */
+  familyName: text('family_name'),
+  familyNameConfirmed: boolean('family_name_confirmed').notNull().default(false),
   username: text('username').notNull().unique(),
   email: text('email').unique(),
   passwordHash: text('password_hash'),
@@ -99,6 +102,15 @@ export const timeBonuses = pgTable('time_bonuses', {
   note: text('note'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 }, (table) => [index('idx_time_bonuses_account_day').on(table.accountId, table.day)]);
+
+/** Erledigte Info-Kanal-To-Dos je Familie. */
+export const familyTodos = pgTable('family_todos', {
+  id: text('id').primaryKey(),
+  familyId: text('family_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  todoKey: text('todo_key').notNull(),
+  doneAt: bigint('done_at', { mode: 'number' }).notNull(),
+  doneBy: text('done_by').references(() => accounts.id, { onDelete: 'set null' }),
+}, (table) => [uniqueIndex('family_todos_family_todo_unique').on(table.familyId, table.todoKey)]);
 
 export const pairingCodes = pgTable('pairing_codes', {
   id: text('id').primaryKey(),

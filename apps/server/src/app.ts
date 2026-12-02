@@ -25,7 +25,8 @@ import { mailConfigured } from './mail.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
 import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode, getOrCreatePairingCode, listChildrenForPairingCode } from './onboarding.js';
 import { deleteParentAccount } from './account-cleanup.js';
-import { verifyEmailSchema, pairingChildrenSchema } from '@kidsplace/shared';
+import { getInfo, toggleInfoTodo } from './info.js';
+import { verifyEmailSchema, pairingChildrenSchema, setFamilyNameSchema } from '@kidsplace/shared';
 import { eq } from 'drizzle-orm';
 
 const errorCodes: Record<string, number> = {
@@ -40,7 +41,7 @@ const errorCodes: Record<string, number> = {
   APPROVAL_LOCKED: 429, INVALID_CODE: 401, PARENT_EMAIL_MISSING: 400,
   NO_PARENT: 400, DEVICE_NOT_FOUND: 404, BLOCKED: 403,
   REQUESTS_BLOCKED: 403, EMAIL_NOT_VERIFIED: 403, RESEND_COOLDOWN: 429,
-  INVALID_CREDENTIALS: 401, MISSING_CREDENTIALS: 400,
+  INVALID_CREDENTIALS: 401, MISSING_CREDENTIALS: 400, LOGIN_LOCKED: 429, FAMILY_NAME_LOCKED: 409,
 };
 
 async function assertUsageAllowed(account: AccountRow): Promise<void> {
@@ -75,6 +76,20 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(websocket);
 
   app.get('/api/health', async () => ({ ok: true, app: 'BuddyBase' }));
+
+  // Globaler Info-Kanal: FAQ, Aenderungen und To-Dos (pro Familie).
+  app.get('/api/info', { preHandler: requireAccount }, async (request, reply) => {
+    const language = (request.query as { lang?: string } | undefined)?.lang;
+    await reply.send(await getInfo(currentAccount(request), language));
+  });
+
+  app.post('/api/info/todos/:id/toggle', { preHandler: requireAccount }, async (request, reply) => {
+    try {
+      const language = (request.query as { lang?: string } | undefined)?.lang;
+      const { id: todoId } = request.params as { id: string };
+      await reply.send(await toggleInfoTodo(currentAccount(request), todoId, language));
+    } catch (error) { fail(reply, error); }
+  });
 
   // Öffentliche Anmeldung für den Companion-Beta-Test (Download-Seite).
   // Speichert nur die E-Mail-Adresse (Redis-Set) – keine weiteren Daten.
@@ -113,11 +128,26 @@ export async function buildApp(): Promise<FastifyInstance> {
       const identifier = input.kind === 'adult' ? input.email : input.username;
       const secret = input.kind === 'adult' ? input.password : input.pin;
       if (!identifier || !secret) throw new Error('MISSING_CREDENTIALS');
+
+      // Brute-Force-Schutz: pro Kennung+IP und global pro IP.
+      const ip = request.ip || 'unknown';
+      const attemptKey = `login:fail:${ip}:${identifier.toLowerCase()}`;
+      const ipKey = `login:fail-ip:${ip}`;
+      const [attemptsRaw, ipAttemptsRaw] = await Promise.all([cache.get(attemptKey), cache.get(ipKey)]);
+      if (Number(attemptsRaw ?? 0) >= 8 || Number(ipAttemptsRaw ?? 0) >= 60) {
+        throw new Error('LOGIN_LOCKED');
+      }
+
       const account = await login(input.kind, identifier, secret);
       if (!account) {
+        const attempts = await cache.incr(attemptKey);
+        if (attempts === 1) await cache.expire(attemptKey, 15 * 60);
+        const ipAttempts = await cache.incr(ipKey);
+        if (ipAttempts === 1) await cache.expire(ipKey, 15 * 60);
         await reply.code(401).send({ error: 'Anmeldung fehlgeschlagen.', code: 'INVALID_CREDENTIALS' });
         return;
       }
+      await cache.del(attemptKey);
 
       if (account.accountType === 'child') {
         const deviceId = input.deviceId?.trim();
@@ -283,6 +313,21 @@ export async function buildApp(): Promise<FastifyInstance> {
       const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
       if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
       await reply.send(await getOrCreatePairingCode(child));
+    } catch (error) { fail(reply, error); }
+  });
+
+  // Familienname einmalig bestätigen (danach unveränderlich).
+  app.put('/api/parent/family-name', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const parent = currentAccount(request);
+      if (parent.familyNameConfirmed) throw new Error('FAMILY_NAME_LOCKED');
+      const input = setFamilyNameSchema.parse(request.body);
+      const [updated] = await db.update(accounts)
+        .set({ familyName: input.familyName, familyNameConfirmed: true })
+        .where(eq(accounts.id, parent.id))
+        .returning();
+      await audit(parent.id, 'family.renamed', `family:${input.familyName}`);
+      await reply.send({ account: publicAccount(updated!) });
     } catch (error) { fail(reply, error); }
   });
 

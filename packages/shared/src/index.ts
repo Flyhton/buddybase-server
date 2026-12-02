@@ -10,6 +10,12 @@ export const registerAdultSchema = z.object({
   email: z.email().max(200),
   password: z.string().min(8).max(128),
   displayName: z.string().trim().min(2).max(60),
+  /** Einmalig gesetzter Familienname (z. B. „Familie Damm"). */
+  familyName: z.string().trim().min(2).max(60).optional(),
+});
+
+export const setFamilyNameSchema = z.object({
+  familyName: z.string().trim().min(2).max(60),
 });
 
 export const verifyEmailSchema = z.object({
@@ -163,6 +169,10 @@ export interface PublicAccount {
   avatar: string;
   emailVerified: boolean;
   createdAt: number;
+  /** Einmalig gesetzter Familienname (nur bei Elternkonten). */
+  familyName?: string | null;
+  /** true, sobald der Familienname bewusst bestätigt wurde (danach unveränderlich). */
+  familyNameConfirmed?: boolean;
 }
 
 export interface PairingCodeView {
@@ -250,6 +260,33 @@ export interface RoomView {
   createdBy: string;
   createdAt: number;
   memberCount: number;
+  /** Globaler, schreibgeschuetzter Info-Kanal (z. B. BuddyBase Info). */
+  system?: boolean;
+}
+
+export interface InfoFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export interface InfoChange {
+  version: string;
+  date: string;
+  items: string[];
+}
+
+export interface InfoTodo {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+export interface InfoContent {
+  language: 'de' | 'en';
+  faq: InfoFaqItem[];
+  changes: InfoChange[];
+  todos: { parent: InfoTodo[]; child: InfoTodo[] };
 }
 
 export interface MessageAuthorView {
