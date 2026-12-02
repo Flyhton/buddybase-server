@@ -235,6 +235,11 @@ describe('Freigabe-Reihenfolge, Räume, Familie und Lernbonus', () => {
     const otherRooms = (await call('GET', '/api/rooms', undefined, 'childB')).json();
     expect(otherRooms.rooms.some((room: any) => room.id === sibling.roomId)).toBe(false);
     expect((await call('POST', `/api/rooms/${sibling.roomId}/join`, undefined, 'childB')).statusCode).toBe(403);
+
+    // Familienanruf (Textraum) muss für die Familie erlaubt sein.
+    const familyCall = await call('POST', '/api/calls/start', { roomId: sibling.roomId }, 'childA');
+    expect(familyCall.statusCode).toBe(200);
+    expect(familyCall.json().kind).toBe('room');
   });
 
   it('prüft Lernbonus-Antworten und vergibt Bonuszeit', async () => {

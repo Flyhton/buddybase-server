@@ -83,3 +83,30 @@ export async function leaveWaiting(roomId: string, accountId: string): Promise<{
 export async function waitingCount(roomId: string): Promise<number> {
   return cache.zcard(waitKey(roomId));
 }
+
+export interface VoiceParticipantInfo {
+  identity: string;
+  name: string;
+}
+
+/** Aktuelle Teilnehmer pro Raum (aus LiveKit), damit der Client „wer ist drin" anzeigen kann. */
+export async function listVoiceOccupancy(): Promise<Record<string, VoiceParticipantInfo[]>> {
+  const service = getRoomService();
+  if (!service) return {};
+  try {
+    const rooms = await service.listRooms();
+    const entries = await Promise.all(rooms.map(async (room): Promise<[string, VoiceParticipantInfo[]]> => {
+      const roomName = room.name ?? '';
+      const roomId = roomName.startsWith('kidsplace_') ? roomName.slice('kidsplace_'.length) : roomName;
+      const participants = await service.listParticipants(roomName);
+      return [roomId, participants.map((participant) => ({
+        identity: participant.identity,
+        name: participant.name || 'Kind',
+      }))];
+    }));
+    return Object.fromEntries(entries.filter(([roomId]) => Boolean(roomId)));
+  } catch (error) {
+    console.error('[BuddyBase] Voice-Belegung konnte nicht geladen werden:', error);
+    return {};
+  }
+}

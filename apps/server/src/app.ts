@@ -15,7 +15,7 @@ import { accountType, accounts, auditLog } from './db/schema.js';
 import { desc } from 'drizzle-orm';
 import { updateChildPin } from './auth.js';
 import { addMessage, createRoom, ensureCanUseRoom, getRoom, joinRoom, listMessages, listRooms, roomMemberIds } from './rooms.js';
-import { createVoiceToken, joinWaiting, leaveWaiting, livekitConfigured, removeVoiceParticipant, waitingCount } from './voice.js';
+import { createVoiceToken, joinWaiting, leaveWaiting, listVoiceOccupancy, livekitConfigured, removeVoiceParticipant, waitingCount } from './voice.js';
 import { emitVoiceWaiting } from './events.js';
 import { enforceLimits, type EnforcedSession } from './enforcement.js';
 import { notifyParents, trySendMail } from './mail.js';
@@ -630,6 +630,10 @@ export async function buildApp(): Promise<FastifyInstance> {
     await reply.send({ count: await waitingCount(roomId) });
   });
 
+  app.get('/api/voice/occupancy', { preHandler: requireAccount }, async (_request, reply) => {
+    await reply.send({ rooms: await listVoiceOccupancy() });
+  });
+
   /* -------------------------------- Calls -------------------------------- */
   function endCall(callId: string, reason: string) {
     const call = activeCalls.get(callId);
@@ -651,8 +655,10 @@ export async function buildApp(): Promise<FastifyInstance> {
       await ensureCanUseRoom(account, roomId);
       const room = await getRoom(roomId);
       if (!room) throw new Error('ROOM_NOT_FOUND');
-      if (room.type === 'text') throw new Error('NOT_ALLOWED');
-      if (account.accountType === 'child') {
+      // Familienräume sind auch als Textraum anrufbar (Geschwister-Call).
+      const isFamilyRoom = roomId.startsWith('fam_');
+      if (room.type === 'text' && !isFamilyRoom) throw new Error('NOT_ALLOWED');
+      if (account.accountType === 'child' && !isFamilyRoom) {
         const rules = await getRules(account.id);
         if (rules.dmVoiceOnly && room.type !== 'dm') throw new Error('NOT_ALLOWED');
       }
