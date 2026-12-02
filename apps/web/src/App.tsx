@@ -83,6 +83,13 @@ export function App() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Aktuell halten, damit Freigaben der Kinder und neue Räume ohne Reload auftauchen.
+  useEffect(() => {
+    if (!account) return;
+    const timer = window.setInterval(() => { void load(); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [account, load]);
+
   const childIds = overview?.children.map((child) => child.id).join(',') ?? '';
   useEffect(() => {
     if (!childIds) return;
@@ -477,12 +484,21 @@ export function App() {
                 </div>
                 {visiblePending.map((friendship) => (
                   <div key={friendship.id} className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between gap-space-sm mb-2">
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-label-md text-label-md text-on-surface">{friendship.peer.displayName}</p>
-                      <p className="font-body-sm text-body-sm text-on-surface-variant">Kind: {friendship.childApproved ? '✓' : '…'} · Eltern: {friendship.parentApproved ? '✓' : '…'} · {friendship.status}</p>
+                      <p className="font-body-sm text-body-sm text-on-surface-variant">
+                        {friendship.status === 'pending_child'
+                          ? (friendship.childApproved ? 'Kind hat bestätigt' : 'Wartet auf Bestätigung des Kindes')
+                          : (friendship.parentApproved ? 'Freigegeben' : 'Wartet auf Freigabe der Eltern')}
+                      </p>
+                      <p className="font-body-sm text-body-sm text-outline">Kind: {friendship.childApproved ? '✓' : '…'} · Eltern: {friendship.parentApproved ? '✓' : '…'}</p>
                     </div>
-                    <div className="flex gap-2">
-                      <button disabled={busy} className="px-3 py-2 rounded-xl bg-primary text-on-primary font-label-sm text-label-sm shadow-[0_3px_0_#003f38] hover:bg-primary-container transition-all active:translate-y-[2px]" onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/approve`))}>Freigeben</button>
+                    <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+                      {friendship.parentApprovedByMe ? (
+                        <span className="px-3 py-2 rounded-xl bg-primary-container/15 text-primary font-label-sm text-label-sm text-center">Von dir freigegeben</span>
+                      ) : (
+                        <button disabled={busy} className="px-3 py-2 rounded-xl bg-primary text-on-primary font-label-sm text-label-sm shadow-[0_3px_0_#003f38] hover:bg-primary-container transition-all active:translate-y-[2px]" onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/approve`))}>Freigeben</button>
+                      )}
                       <button disabled={busy} className="px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant font-label-sm text-label-sm hover:bg-surface-container-high transition-all" onClick={() => void run(() => post(`/parent/friendships/${friendship.id}/reject`))}>Ablehnen</button>
                     </div>
                   </div>

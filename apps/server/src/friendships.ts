@@ -91,7 +91,11 @@ export async function childApprove(friendship: FriendshipRow, child: AccountRow)
     .set({ addresseeChildApproved: true, updatedAt: now() })
     .where(eq(friendships.id, friendship.id))
     .returning();
-  return persistStatus(updated[0]!, computeStatus(updated[0]!));
+  const saved = await persistStatus(updated[0]!, computeStatus(updated[0]!));
+  // Wichtig: Ist die Kind-Bestätigung der letzte offene Schritt, muss hier der
+  // DM-Raum entstehen. Sonst ist die Freundschaft freigegeben, hat aber keinen Chat.
+  if (saved.status === 'approved') await ensureDmRoom(saved);
+  return saved;
 }
 
 export async function parentDecision(
@@ -169,6 +173,7 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
   const byId = new Map(allAccounts.map((item) => [item.id, item]));
   const dmRooms = await db.select().from(rooms);
   const roomByFriendship = new Map(dmRooms.filter((room) => room.friendshipId).map((room) => [room.friendshipId!, room.id]));
+  const ownedSet = new Set(ownedChildren);
 
   const onlineEntries = await Promise.all(relevant.map(async (row) => {
     const peerId = ids.includes(row.requesterId) ? row.addresseeId : row.requesterId;
@@ -176,7 +181,7 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
   }));
   const onlineById = new Map(onlineEntries);
 
-  return relevant.map((row): FriendshipView => {
+  const views = relevant.map((row): FriendshipView => {
     const peerId = ids.includes(row.requesterId) ? row.addresseeId : row.requesterId;
     const peer = byId.get(peerId) as AccountRow;
     return {
@@ -187,10 +192,82 @@ export async function listFriendships(account: AccountRow): Promise<FriendshipVi
       status: computeStatus(row),
       childApproved: row.requesterChildApproved && row.addresseeChildApproved,
       parentApproved: row.requesterParentApproved && row.addresseeParentApproved,
+      parentApprovedByMe: account.accountType === 'adult'
+        ? (ownedSet.has(row.requesterId) && row.requesterParentApproved)
+          || (ownedSet.has(row.addresseeId) && row.addresseeParentApproved)
+        : undefined,
       roomId: roomByFriendship.get(row.id) ?? null,
       createdAt: row.createdAt,
     };
   });
+
+  // Geschwister stehen automatisch in der Freundesliste – gruppiert unter „Familie“.
+  if (account.accountType === 'child' && account.parentAccountId) {
+    const siblings = allAccounts.filter((item) =>
+      item.accountType === 'child'
+      && item.parentAccountId === account.parentAccountId
+      && item.id !== account.id);
+    if (siblings.length) {
+      const familyRoomId = await ensureFamilyRoom(account.parentAccountId);
+      for (const sibling of siblings) {
+        views.push({
+          id: `family:${sibling.id}`,
+          requesterId: account.id,
+          peer: publicAccount(sibling),
+          peerOnline: (await cache.exists(presenceKey(sibling.id))) > 0,
+          status: 'approved',
+          childApproved: true,
+          parentApproved: true,
+          parentApprovedByMe: true,
+          roomId: familyRoomId,
+          createdAt: sibling.createdAt,
+          family: true,
+        });
+      }
+    }
+  }
+
+  return views;
+}
+
+/** Gemeinsamer Familienraum (Chat + Voice) für alle Kinder eines Elternkontos. */
+export async function ensureFamilyRoom(parentId: string): Promise<string> {
+  const roomId = `fam_${parentId}`;
+  const existing = await db.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId));
+  if (!existing.length) {
+    await db.insert(rooms).values({
+      id: roomId,
+      name: 'Familie',
+      type: 'text',
+      createdBy: parentId,
+      friendshipId: null,
+      createdAt: now(),
+    }).onConflictDoNothing();
+  }
+  const children = await db.select().from(accounts).where(eq(accounts.parentAccountId, parentId));
+  for (const child of children) {
+    await db.insert(roomMembers)
+      .values({ roomId, accountId: child.id, joinedAt: now() })
+      .onConflictDoNothing();
+  }
+  return roomId;
+}
+
+/**
+ * Repariert Freundschaften, die vor dem childApprove-Fix freigegeben wurden,
+ * aber noch keinen DM-Raum haben.
+ */
+export async function repairApprovedFriendRooms(): Promise<number> {
+  const approved = await db.select().from(friendships).where(eq(friendships.status, 'approved'));
+  let repaired = 0;
+  for (const row of approved) {
+    const existing = await db.select({ id: rooms.id }).from(rooms).where(eq(rooms.friendshipId, row.id));
+    if (!existing.length) {
+      await ensureDmRoom(row);
+      repaired += 1;
+    }
+  }
+  return repaired;
 }
 
 async function canManageFriendship(friendship: FriendshipRow, actor: AccountRow): Promise<boolean> {

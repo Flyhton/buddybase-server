@@ -182,3 +182,89 @@ describe('?ffentlich: Companion-Beta-Anmeldung', () => {
     expect(invalid.json().code).toBe('INVALID_EMAIL');
   });
 });
+
+describe('Freigabe-Reihenfolge, Räume, Familie und Lernbonus', () => {
+  it('erstellt den DM-Raum, wenn das Kind als Letztes bestätigt', async () => {
+    const mika = await call('POST', '/api/parent/children', { displayName: 'Mika', username: 'mika', pin: '1111', timezone: 'Europe/Berlin' }, 'parentA');
+    expect(mika.statusCode).toBe(201);
+    const tom = await call('POST', '/api/parent/children', { displayName: 'Tom', username: 'tom', pin: '2222', timezone: 'Europe/Berlin' }, 'parentB');
+    expect(tom.statusCode).toBe(201);
+
+    await trustDevice('mika', 'childE');
+    await trustDevice('tom', 'childF');
+    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'mika', pin: '1111', deviceId: deviceIdFor('childE') }, 'childE')).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/login', { kind: 'child', username: 'tom', pin: '2222', deviceId: deviceIdFor('childF') }, 'childF')).statusCode).toBe(200);
+
+    const request = await call('POST', '/api/friends/request', { username: 'tom' }, 'childE');
+    expect(request.statusCode).toBe(201);
+    const friendshipId = request.json().friendshipId as string;
+
+    // Eltern zuerst, Kind zuletzt - genau der Fall, der vorher ohne DM-Raum endete.
+    expect((await call('POST', `/api/parent/friendships/${friendshipId}/approve`, undefined, 'parentA')).json().status).toBe('pending_child');
+    expect((await call('POST', `/api/parent/friendships/${friendshipId}/approve`, undefined, 'parentB')).json().status).toBe('pending_child');
+    expect((await call('POST', `/api/friends/${friendshipId}/child-approve`, undefined, 'childF')).json().status).toBe('approved');
+
+    const friends = (await call('GET', '/api/friends', undefined, 'childF')).json();
+    const friendship = friends.friendships.find((item: any) => item.peer.username === 'mika');
+    expect(friendship.status).toBe('approved');
+    expect(friendship.roomId).toBeTruthy();
+    expect((await call('POST', `/api/rooms/${friendship.roomId}/messages`, { body: 'Hi Mika' }, 'childF')).statusCode).toBe(201);
+  });
+
+  it('zeigt neu erstellte Räume im Eltern-Overview', async () => {
+    const created = await call('POST', '/api/rooms', { name: 'Neuer Chatraum', type: 'text' }, 'parentA');
+    expect(created.statusCode).toBe(201);
+    const overview = (await call('GET', '/api/parent/overview', undefined, 'parentA')).json();
+    expect(overview.rooms.some((room: any) => room.name === 'Neuer Chatraum')).toBe(true);
+  });
+
+  it('listet Geschwister unter Familie samt Familienraum', async () => {
+    const mia = await call('POST', '/api/parent/children', { displayName: 'Mia', username: 'mia', pin: '3333', timezone: 'Europe/Berlin' }, 'parentA');
+    expect(mia.statusCode).toBe(201);
+
+    const friends = (await call('GET', '/api/friends', undefined, 'childA')).json();
+    const sibling = friends.friendships.find((item: any) => item.family === true && item.peer.username === 'mia');
+    expect(sibling).toBeTruthy();
+    expect(sibling.status).toBe('approved');
+    expect(sibling.roomId).toBeTruthy();
+    expect((await call('POST', `/api/rooms/${sibling.roomId}/messages`, { body: 'Hallo Mia' }, 'childA')).statusCode).toBe(201);
+
+    // Der Familienraum ist privat: andere Familien sehen und betreten ihn nicht.
+    const ownRooms = (await call('GET', '/api/rooms', undefined, 'childA')).json();
+    expect(ownRooms.rooms.some((room: any) => room.id === sibling.roomId)).toBe(true);
+    const otherRooms = (await call('GET', '/api/rooms', undefined, 'childB')).json();
+    expect(otherRooms.rooms.some((room: any) => room.id === sibling.roomId)).toBe(false);
+    expect((await call('POST', `/api/rooms/${sibling.roomId}/join`, undefined, 'childB')).statusCode).toBe(403);
+  });
+
+  it('prüft Lernbonus-Antworten und vergibt Bonuszeit', async () => {
+    const started = await call('POST', '/api/me/bonus-task/start', { subject: 'mathe' }, 'childE');
+    expect(started.statusCode).toBe(200);
+    const task = started.json();
+    expect(task.questions.length).toBe(3);
+
+    const solve = (prompt: string): string => {
+      let match = prompt.match(/^(\d+) · (\d+) = \?$/);
+      if (match) return String(Number(match[1]) * Number(match[2]));
+      match = prompt.match(/^(\d+) : (\d+) = \?$/);
+      if (match) return String(Number(match[1]) / Number(match[2]));
+      match = prompt.match(/^(\d+) \+ (\d+) = \?$/);
+      if (match) return String(Number(match[1]) + Number(match[2]));
+      match = prompt.match(/^(\d+) − (\d+) = \?$/);
+      if (match) return String(Number(match[1]) - Number(match[2]));
+      throw new Error(`Unbekannte Aufgabe: ${prompt}`);
+    };
+
+    const wrong = await call('POST', '/api/me/bonus-task/submit', { taskId: task.taskId, answers: ['0', '0', '0'] }, 'childE');
+    expect(wrong.statusCode).toBe(200);
+    expect(wrong.json().correct).toBe(false);
+
+    const correct = await call('POST', '/api/me/bonus-task/submit', {
+      taskId: task.taskId,
+      answers: task.questions.map((question: any) => solve(question.prompt)),
+    }, 'childE');
+    expect(correct.statusCode).toBe(200);
+    expect(correct.json().correct).toBe(true);
+    expect(correct.json().bonusMinutes).toBe(5);
+  });
+});

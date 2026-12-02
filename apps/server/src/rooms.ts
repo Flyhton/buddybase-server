@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import type { MessageReplyView, MessageView, RoomView } from '@kidsplace/shared';
 import type { AccountRow } from './auth.js';
 import { getFriendship } from './friendships.js';
@@ -52,11 +52,16 @@ export async function createRoom(account: AccountRow, input: { name: string; typ
 }
 
 export async function listRooms(account: AccountRow): Promise<RoomView[]> {
-  const rows = await db.select().from(rooms).where(or(eq(rooms.type, 'text'), eq(rooms.type, 'voice')));
+  const rows = await db.select().from(rooms);
   const memberRows = await db.select().from(roomMembers);
   const counts = new Map<string, number>();
   for (const member of memberRows) counts.set(member.roomId, (counts.get(member.roomId) ?? 0) + 1);
-  return rows.map((room) => toRoomView(room, counts.get(room.id) ?? 0));
+  const myRooms = new Set(memberRows.filter((member) => member.accountId === account.id).map((member) => member.roomId));
+  return rows
+    // Familienräume (fam_*) sind privat und nur für die eigene Familie sichtbar.
+    .filter((room) => (room.type === 'text' || room.type === 'voice')
+      && (!room.id.startsWith('fam_') || myRooms.has(room.id)))
+    .map((room) => toRoomView(room, counts.get(room.id) ?? 0));
 }
 
 async function memberCount(roomId: string): Promise<number> {
@@ -84,6 +89,8 @@ export async function ensureCanUseRoom(account: AccountRow, roomId: string): Pro
   const member = await db.select().from(roomMembers)
     .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.accountId, account.id)));
   if (!member.length) {
+    // Familienräume sind geschlossen: kein automatischer Beitritt für Fremde.
+    if (room.id.startsWith('fam_')) throw new Error('NOT_A_MEMBER');
     await db.insert(roomMembers).values({ roomId, accountId: account.id, joinedAt: now() });
   }
   return room;

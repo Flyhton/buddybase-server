@@ -227,6 +227,10 @@ export interface FriendshipView {
   parentApproved: boolean;
   roomId: string | null;
   createdAt: number;
+  /** Geschwister innerhalb derselben Familie – automatisch freigegeben. */
+  family?: boolean;
+  /** true, wenn der anfragende Elternteil (dieser Account) bereits freigegeben hat. */
+  parentApprovedByMe?: boolean;
 }
 
 export interface RoomView {
