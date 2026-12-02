@@ -976,6 +976,10 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
           <span className="material-symbols-outlined text-[18px]">more_time</span>
           <span>+15 Min Bonuszeit</span>
         </button>
+        <button type="button" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low text-on-surface font-label-md text-label-md hover:bg-surface-container transition-all" onClick={() => setOpen(true)}>
+          <span className="material-symbols-outlined text-[18px]">phonelink_lock</span>
+          <span>Gerät koppeln</span>
+        </button>
         <button type="button" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low text-on-surface font-label-md text-label-md hover:bg-surface-container transition-all" onClick={() => setOpen(!open)}>
           <span className="material-symbols-outlined text-[18px]">settings</span>
           <span>{open ? 'Fertig' : 'Regeln anpassen'}</span>
