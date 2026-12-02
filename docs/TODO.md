@@ -23,6 +23,16 @@ Stand: 02.12.2026
 - Beim Löschen: Verlauf endgültig löschen oder archivieren?
 - „Beides": ein Raum mit zwei Tabs (Chat + Voice) oder zwei getrennte Einträge?
 
+## Server-Admin-Panel (nur für Server-Betreiber – NICHT für Familien)
+
+- [ ] **Eigenständiger Admin-Bereich** (z. B. `/admin`) mit separaten Betreiber-Konten, nicht Teil der Familien-/Elternkonten.
+- [ ] **Zugangsschutz:** eigene Admin-Rolle, 2FA/TOTP, optional IP-Allowlist, Audit-Log für jede Admin-Aktion.
+- [ ] **Server-Statistiken:** aktive Familien/Kinder/Sessions, Voice-Teilnehmer, Raumzahl, Nachrichten-/DB-Wachstum, Disk/CPU/RAM, Uptime, Fehlerraten, Mailversand-Status, LiveKit-Status.
+- [ ] **Support-Werkzeuge für Familien:** Login entsperren, E-Mail-Verifikation erneut senden, Kopplungscode neu erzeugen, Geräte widerrufen, Familie pausieren/entsperren, Bonuszeit setzen, Konto-Reset/Löschung anstoßen.
+- [ ] **Support ohne Chat-Einsicht:** keine Nachrichteninhalte, keine Voice-Mitschnitte, keine Impersonation in Kinder-Chats – nur administrative Metadaten.
+- [ ] **Datenschutz:** Statistiken aggregiert/anonymisiert, Support-Aktionen nur mit nachvollziehbarem Grund und Audit-Trail, DSGVO-Löschung sauber abbilden.
+- [ ] **Sicherheit:** Admin-Panel getrennt deployen (eigener Port/Subdomain), Rate-Limits und Session-Handling wie beim Hauptlogin.
+
 ## Später
 
 - [ ] Dashboard-UI-Redesign nach der neuen Spec (Sidebar/Topbar/Suche/Bell/Profil, Modul-Routen).
