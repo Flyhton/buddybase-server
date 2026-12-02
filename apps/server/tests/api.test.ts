@@ -114,7 +114,9 @@ describe('Etappe 1: Fundament, Auth, Freundschaften, Chat', () => {
     const sent = await call('POST', `/api/rooms/${roomId}/messages`, { body: 'Hallo Ben!' }, 'childA');
     expect(sent.statusCode).toBe(201);
     const history = (await call('GET', `/api/rooms/${roomId}/messages?limit=20`, undefined, 'childB')).json();
-    expect(history.messages.some((message: any) => message.body === 'Hallo Ben!')).toBe(true);
+    const hello = history.messages.find((message: any) => message.body === 'Hallo Ben!');
+    expect(hello).toBeTruthy();
+    expect(hello.author?.displayName).toBe('Lina');
 
     const stranger = await call('POST', '/api/auth/register-adult', {
       email: 'd@example.com', password: 'passwort123', displayName: 'Fremd 2',
@@ -128,8 +130,12 @@ describe('Etappe 1: Fundament, Auth, Freundschaften, Chat', () => {
     const created = await call('POST', '/api/rooms', { name: 'Warteraum', type: 'text' }, 'parentA');
     expect(created.statusCode).toBe(201);
     const roomId = created.json().room.id as string;
-    expect((await call('POST', `/api/rooms/${roomId}/join`, undefined, 'childB')).statusCode).toBe(200);
-    expect((await call('POST', `/api/rooms/${roomId}/messages`, { body: 'Ich warte hier' }, 'childB')).statusCode).toBe(201);
+    // Familienfremde Kinder duerfen den Raum weder sehen noch betreten.
+    expect((await call('POST', `/api/rooms/${roomId}/join`, undefined, 'childB')).statusCode).toBe(403);
+    const otherRooms = (await call('GET', '/api/rooms', undefined, 'childB')).json();
+    expect(otherRooms.rooms.some((room: any) => room.id === roomId)).toBe(false);
+    expect((await call('POST', `/api/rooms/${roomId}/join`, undefined, 'childA')).statusCode).toBe(200);
+    expect((await call('POST', `/api/rooms/${roomId}/messages`, { body: 'Ich warte hier' }, 'childA')).statusCode).toBe(201);
 
     const children = await db.select().from(accounts).where(eq(accounts.username, 'lina'));
     const rules = await call('PUT', `/api/parent/children/${children[0]!.id}/screen-time`, {
@@ -307,5 +313,24 @@ describe('Familien-Onboarding im Client', () => {
     }, 'childN');
     expect(login.statusCode).toBe(200);
     expect(login.json().account.username).toBe('nora');
+  });
+});
+
+describe('Kopplungscode im Eltern-Dashboard', () => {
+  it('zeigt einen stabilen Code an und schuetzt ihn vor fremden Eltern', async () => {
+    const overview = (await call('GET', '/api/parent/overview', undefined, 'parentA')).json();
+    const lina = overview.children.find((entry: any) => entry.username === 'lina');
+    expect(lina).toBeTruthy();
+
+    const first = await call('GET', `/api/parent/children/${lina.id}/pairing-code`, undefined, 'parentA');
+    expect(first.statusCode).toBe(200);
+    expect(first.json().code).toMatch(/^\d{6}$/);
+    expect(first.json().expiresAt).toBeGreaterThan(Date.now());
+
+    const second = await call('GET', `/api/parent/children/${lina.id}/pairing-code`, undefined, 'parentA');
+    expect(second.json().code).toBe(first.json().code);
+
+    const foreign = await call('GET', `/api/parent/children/${lina.id}/pairing-code`, undefined, 'parentB');
+    expect(foreign.statusCode).toBe(403);
   });
 });

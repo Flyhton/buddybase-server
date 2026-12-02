@@ -23,7 +23,7 @@ import { getRules, getUsageStatus, setRules, setPaused, startSession, endSession
 import { grantBonus, startBonusTask, submitBonusTask } from './bonus.js';
 import { mailConfigured } from './mail.js';
 import { confirmDeviceApproval, createDeviceApproval, isTrustedDevice, listTrustedDevices, revokeTrustedDevice } from './device-approvals.js';
-import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode, listChildrenForPairingCode } from './onboarding.js';
+import { confirmEmailVerification, consumePairingCode, createEmailVerification, createPairingCode, getOrCreatePairingCode, listChildrenForPairingCode } from './onboarding.js';
 import { deleteParentAccount } from './account-cleanup.js';
 import { verifyEmailSchema, pairingChildrenSchema } from '@kidsplace/shared';
 import { eq } from 'drizzle-orm';
@@ -268,9 +268,21 @@ export async function buildApp(): Promise<FastifyInstance> {
       const parent = currentAccount(request);
       const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
       if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
-      const result = await createPairingCode(child);
+      const notify = (request.body as { notify?: boolean } | undefined)?.notify !== false;
+      const result = await createPairingCode(child, notify);
       await audit(parent.id, 'pairing.created', `child:${child.displayName}`);
       await reply.send(result);
+    } catch (error) { fail(reply, error); }
+  });
+
+  // Aktuellen Kopplungscode anzeigen (erzeugt bei Bedarf leise einen neuen).
+  app.get('/api/parent/children/:id/pairing-code', { preHandler: requireAdult }, async (request, reply) => {
+    try {
+      const params = request.params as { id: string };
+      const parent = currentAccount(request);
+      const child = (await db.select().from(accounts).where(eq(accounts.id, params.id)))[0];
+      if (!child || child.parentAccountId !== parent.id) throw new Error('NOT_YOUR_CHILD');
+      await reply.send(await getOrCreatePairingCode(child));
     } catch (error) { fail(reply, error); }
   });
 
@@ -538,7 +550,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     await reply.send({ rooms: await listRooms(currentAccount(request)) });
   });
 
-  app.post('/api/rooms', { preHandler: requireAccount }, async (request, reply) => {
+  app.post('/api/rooms', { preHandler: requireAdult }, async (request, reply) => {
     try {
       const input = createRoomSchema.parse(request.body);
       await reply.code(201).send({ room: await createRoom(currentAccount(request), input) });

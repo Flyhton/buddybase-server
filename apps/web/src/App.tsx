@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
+import type { PairingCodeView, AuditEntryView, ChildProfile, FriendshipView, PublicAccount, RoomView, TimeWindow, TrustedDeviceView } from '@kidsplace/shared';
 import { api, del, post, put, patch } from './api';
 import { AuthScreen } from './AuthScreen';
 import { AvatarSelect } from './AvatarSelect';
+import { AvatarFace } from './AvatarFace';
 import { OnboardingFlow } from './OnboardingFlow';
 import { BuddyBaseLogo, BuddyBaseIcon } from './branding/BuddyBaseLogo';
 
@@ -658,6 +659,8 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
   const [newPin, setNewPin] = useState('');
   const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<TrustedDeviceView[]>([]);
+  const [pairing, setPairing] = useState<PairingCodeView | null>(null);
+  const [pairingLeft, setPairingLeft] = useState(0);
   const paused = child.rules.pausedUntil !== null;
 
   const loadDevices = useCallback(async () => {
@@ -665,9 +668,30 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
     setDevices(res.devices);
   }, [child.id]);
 
+  const loadPairing = useCallback(async () => {
+    const res = await api<PairingCodeView>(`/parent/children/${child.id}/pairing-code`);
+    setPairing(res);
+    setPairingLeft(Math.max(0, Math.round((res.expiresAt - Date.now()) / 1000)));
+  }, [child.id]);
+
   useEffect(() => {
     if (open) void loadDevices().catch(() => {});
   }, [open, loadDevices]);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadPairing().catch(() => {});
+  }, [open, loadPairing]);
+
+  useEffect(() => {
+    if (!open || !pairing) return;
+    const timer = window.setInterval(() => {
+      const left = Math.max(0, Math.round((pairing.expiresAt - Date.now()) / 1000));
+      setPairingLeft(left);
+      if (left <= 0) { setPairing(null); void loadPairing().catch(() => {}); }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, pairing, loadPairing]);
 
   const limitSeconds = child.rules.dailyMinutes * 60 + child.bonusSecondsToday;
   const pct = Math.min(100, Math.round((child.usedSeconds / Math.max(1, limitSeconds)) * 100));
@@ -721,7 +745,7 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
           <div className="flex items-center gap-space-md">
             <div className="relative">
               <div className="w-16 h-16 rounded-2xl bg-primary-container/20 flex items-center justify-center text-[30px] overflow-hidden shadow-inner">
-                {child.avatar || child.displayName.slice(0, 1)}
+                <AvatarFace value={child.avatar} fallback={child.displayName.slice(0, 1)} />
               </div>
               <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-surface-container-lowest flex items-center justify-center shadow">
                 <span className={`w-3 h-3 rounded-full ${paused ? 'bg-tertiary' : child.online ? 'bg-primary-container animate-pulse' : 'bg-surface-container-highest'}`} />
@@ -897,6 +921,34 @@ function ChildCard({ child, run, busy }: { child: ChildProfile; run: (action: ()
                     Speichern
                   </button>
                 </div>
+              </div>
+            </div>
+
+            {/* Geräte-Kopplung */}
+            <div className="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
+              <span className="font-label-sm text-label-sm uppercase tracking-wider text-primary">Geräte-Kopplung</span>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                Dein Kind gibt diesen Code im Client unter „Mit Eltern-Code verbinden“ ein.
+              </p>
+              <div className="flex items-center gap-3 bg-primary-container/10 border border-primary-container/25 rounded-xl px-4 py-3">
+                <span className="font-mono-md text-[26px] font-bold tracking-[0.32em] text-primary">{pairing?.code ?? '······'}</span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant">
+                  {pairing ? `gültig noch ${Math.floor(pairingLeft / 60)}:${String(pairingLeft % 60).padStart(2, '0')} Min` : 'Code wird geladen …'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="px-3 py-2 rounded-xl bg-surface-container text-on-surface font-label-sm text-label-sm hover:bg-surface-container-high transition-all"
+                  onClick={() => void (async () => {
+                    const res = await post<PairingCodeView>(`/parent/children/${child.id}/pairing-code`, { notify: false });
+                    setPairing(res);
+                    setPairingLeft(Math.max(0, Math.round((res.expiresAt - Date.now()) / 1000)));
+                  })()}
+                >
+                  Neuen Code erzeugen
+                </button>
+                <span className="font-body-sm text-body-sm text-outline">Wird automatisch alle 15 Minuten erneuert · einmalig verwendbar</span>
               </div>
             </div>
 

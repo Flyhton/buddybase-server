@@ -44,8 +44,18 @@ export const loginSchema = z.object({
   pairingCode: z.string().regex(/^\d{6}$/).optional(),
 });
 
-export const AVATARS = ['🦊', '🐼', '🐯', '🐰', '🐸', '🐧', '🦁', '🐨', '🐥', '🐳', '🦖', '🚀', '⭐', '🌈', '🍀', '🎮'] as const;
-export const avatarSchema = z.enum(AVATARS).default('🦊');
+export const AVATARS = ['🦊', '🐼', '🐯', '🐰', '🐸', '🐧', '🦁', '🐨', '🐥', '🐳', '🦖', '🚀', '⭐', '🌈', '🍀', '🎮', '🐙', '🦄', '🐲', '🦉', '🐺', '🦋', '🐢', '🦈', '🦸', '🧙', '👾', '🐉'] as const;
+/** Illustrierte Stitch-Avatare (Pfade relativ zum App-Public-Ordner). */
+export const AVATAR_IMAGES = [
+  '/assets/avatars/avatar-fox.jpg',
+  '/assets/avatars/avatar-nova.jpg',
+  '/assets/avatars/avatar-kitten.jpg',
+] as const;
+export const AVATAR_OPTIONS = [...AVATARS, ...AVATAR_IMAGES] as const;
+export const avatarSchema = z.string()
+  .max(160)
+  .refine((value) => (AVATAR_OPTIONS as readonly string[]).includes(value), { message: 'Unbekannter Avatar' })
+  .default('🦊');
 
 export const createChildSchema = z.object({
   displayName: z.string().trim().min(2).max(40),
@@ -242,9 +252,17 @@ export interface RoomView {
   memberCount: number;
 }
 
+export interface MessageAuthorView {
+  id: string;
+  displayName: string;
+  username: string;
+  avatar: string;
+}
+
 export interface MessageReplyView {
   id: string;
   authorId: string;
+  author?: MessageAuthorView | null;
   body: string;
   createdAt: number;
 }
@@ -253,6 +271,7 @@ export interface MessageView {
   id: string;
   roomId: string;
   authorId: string;
+  author?: MessageAuthorView | null;
   body: string;
   createdAt: number;
   editedAt: number | null;

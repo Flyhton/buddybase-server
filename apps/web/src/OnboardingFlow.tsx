@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { PairingCodeView } from '@kidsplace/shared';
 import { AvatarSelect } from './AvatarSelect';
+import { AvatarFace } from './AvatarFace';
 import { OnboardingShell, type OnboardingStep } from './OnboardingShell';
 import { api, post, put } from './api';
 import { mailSenderInfo } from './mailSender';
@@ -296,7 +297,7 @@ export function OnboardingFlow({ email, displayName, onFinish }: { email: string
                 <span className="w-1.5 h-1.5 rounded-full bg-primary-fixed animate-pulse" /> LIVE-VORSCHAU
               </div>
               <div className="bg-surface-container-low p-space-lg flex flex-col items-center text-center">
-                <div className="w-20 h-20 rounded-full bg-primary-container/15 flex items-center justify-center text-[40px]">{draft.avatar || '🦊'}</div>
+                <div className="w-20 h-20 rounded-full bg-primary-container/15 flex items-center justify-center text-[40px] overflow-hidden"><AvatarFace value={draft.avatar} /></div>
                 <span className="font-headline-md text-headline-md text-on-surface mt-2">{draft.displayName || 'Dein Kind'}</span>
                 <span className="font-mono-sm text-mono-sm text-on-surface-variant">@{draft.username || 'buddy_name'} • ID: #BB-9021</span>
               </div>

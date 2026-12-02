@@ -48,6 +48,8 @@ export const rooms = pgTable('rooms', {
   name: text('name').notNull(),
   type: roomType('type').notNull().default('text'),
   createdBy: text('created_by').notNull().references(() => accounts.id),
+  /** Familie (Elternkonto), der der Raum gehört. NULL nur bei DMs (Zugriff über Freundschaft). */
+  familyId: text('family_id').references(() => accounts.id, { onDelete: 'cascade' }),
   friendshipId: text('friendship_id').references(() => friendships.id, { onDelete: 'cascade' }),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 });

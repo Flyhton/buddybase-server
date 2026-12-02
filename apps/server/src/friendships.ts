@@ -240,6 +240,7 @@ export async function ensureFamilyRoom(parentId: string): Promise<string> {
       name: 'Familie',
       type: 'text',
       createdBy: parentId,
+      familyId: parentId,
       friendshipId: null,
       createdAt: now(),
     }).onConflictDoNothing();

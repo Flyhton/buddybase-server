@@ -6,6 +6,7 @@ import { accounts, deviceApprovals, emailVerifications, pairingCodes, trustedDev
 import { hashSecret, id, now, verifySecret } from './crypto.js';
 import { trySendMail, emailLayout, codeBlockHtml, senderFor } from './mail.js';
 import { deviceIdHash, TrustedDeviceInsert } from './device-approvals.js';
+import { cache } from './cache.js';
 import type { AccountRow } from './auth.js';
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -99,7 +100,11 @@ export async function confirmEmailVerification(account: AccountRow, code: string
 
 /* --------------------- Eltern-Kopplungscode (Gerät) --------------------- */
 
-export async function createPairingCode(child: AccountRow): Promise<PairingCodeView> {
+function pairingKey(childId: string): string {
+  return `pairing:code:${childId}`;
+}
+
+export async function createPairingCode(child: AccountRow, notify = true): Promise<PairingCodeView> {
   await db.delete(pairingCodes).where(eq(pairingCodes.accountId, child.id));
   const code = sixDigitCode();
   const row = {
@@ -111,8 +116,16 @@ export async function createPairingCode(child: AccountRow): Promise<PairingCodeV
     createdAt: now(),
   };
   await db.insert(pairingCodes).values(row);
+  // Aktuellen Code kurzzeitig im lokalen Redis halten, damit das Eltern-Dashboard
+  // ihn anzeigen kann (in der DB liegt nur der Hash).
+  await cache.set(
+    pairingKey(child.id),
+    JSON.stringify({ code, expiresAt: row.expiresAt }),
+    'EX',
+    Math.floor(PAIRING_TTL_MS / 1000),
+  );
 
-  if (child.parentAccountId) {
+  if (notify && child.parentAccountId) {
     const [parent] = await db.select().from(accounts).where(eq(accounts.id, child.parentAccountId));
     if (parent?.email) {
       await trySendMail({
@@ -143,6 +156,24 @@ export async function createPairingCode(child: AccountRow): Promise<PairingCodeV
     }
   }
   return { code, expiresAt: row.expiresAt };
+}
+
+/**
+ * Liefert den aktuell gültigen Kopplungscode. Existiert keiner (oder ist er
+ * abgelaufen), wird automatisch ein neuer erzeugt — ohne E-Mail.
+ * So kann das Dashboard den Code dauerhaft anzeigen und alle 15 Minuten erneuern.
+ */
+export async function getOrCreatePairingCode(child: AccountRow): Promise<PairingCodeView> {
+  const raw = await cache.get(pairingKey(child.id));
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { code?: string; expiresAt?: number };
+      if (parsed.code && parsed.expiresAt && parsed.expiresAt > now()) {
+        return { code: parsed.code, expiresAt: parsed.expiresAt };
+      }
+    } catch { /* defekter Eintrag -> neu erzeugen */ }
+  }
+  return createPairingCode(child, false);
 }
 
 /** Findet den passenden aktiven Kopplungscode und gibt die Kinder der Familie zurück (für den Setup-Client, Schritt 3). */
@@ -187,6 +218,7 @@ export async function consumePairingCode(child: AccountRow, code: string, device
     throw new Error('INVALID_CODE');
   }
   await db.update(pairingCodes).set({ usedAt: now() }).where(eq(pairingCodes.id, active.id));
+  await cache.del(pairingKey(child.id));
   const hash = deviceIdHash(deviceId);
   await db.delete(trustedDevices).where(and(eq(trustedDevices.accountId, child.id), eq(trustedDevices.deviceIdHash, hash)));
   await db.insert(trustedDevices).values(TrustedDeviceInsert(child.id, hash, deviceLabel));

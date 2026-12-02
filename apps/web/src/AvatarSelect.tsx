@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AVATARS } from '@kidsplace/shared';
+import { AVATAR_OPTIONS } from '@kidsplace/shared';
+import { AvatarFace } from './AvatarFace';
 
 /** Kurzer haptischer Bestätigungs-Chime (Web Audio API, keine Sounddateien). */
 function playAvatarChime(): void {
@@ -26,7 +27,7 @@ export function AvatarSelect({ value, onSelect, ariaLabel }: { value: string | n
   const [justSelected, setJustSelected] = useState<string | null>(null);
   return (
     <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={ariaLabel ?? 'Avatar auswählen'}>
-      {AVATARS.map((avatar) => {
+      {AVATAR_OPTIONS.map((avatar) => {
         const isSelected = (value || '🦊') === avatar;
         const isJust = justSelected === avatar;
         return (
@@ -50,11 +51,11 @@ export function AvatarSelect({ value, onSelect, ariaLabel }: { value: string | n
               } ${isJust ? 'animate-ripple-glow' : ''}`}
             >
               <span
-                className={`w-full h-full grid place-items-center rounded-full bg-surface-container-lowest text-[24px] pointer-events-none select-none ${
+                className={`w-full h-full grid place-items-center rounded-full bg-surface-container-lowest text-[24px] pointer-events-none select-none overflow-hidden ${
                   isJust ? 'animate-avatar-pop' : ''
                 }`}
               >
-                {avatar}
+                <AvatarFace value={avatar} />
               </span>
               {isSelected && (
                 <span

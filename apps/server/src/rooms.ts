@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, lt } from 'drizzle-orm';
-import type { MessageReplyView, MessageView, RoomView } from '@kidsplace/shared';
+import type { MessageAuthorView, MessageReplyView, MessageView, RoomView } from '@kidsplace/shared';
 import type { AccountRow } from './auth.js';
 import { getFriendship } from './friendships.js';
 import { db } from './db/client.js';
@@ -21,11 +21,25 @@ export function toRoomView(room: RoomRow, memberCount: number): RoomView {
   };
 }
 
-export function toMessageView(message: MessageRow, replyTo: MessageReplyView | null = null): MessageView {
+function toAuthor(account: AccountRow): MessageAuthorView {
+  return {
+    id: account.id,
+    displayName: account.displayName,
+    username: account.username,
+    avatar: account.avatar,
+  };
+}
+
+export function toMessageView(
+  message: MessageRow,
+  replyTo: MessageReplyView | null = null,
+  author: MessageAuthorView | null = null,
+): MessageView {
   return {
     id: message.id,
     roomId: message.roomId,
     authorId: message.authorId,
+    author,
     body: message.body,
     createdAt: message.createdAt,
     editedAt: message.editedAt ?? null,
@@ -35,7 +49,14 @@ export function toMessageView(message: MessageRow, replyTo: MessageReplyView | n
   };
 }
 
+/** Familie (Elternkonto) eines Accounts: Eltern = eigener Account, Kind = Elternkonto. */
+function familyIdOf(account: AccountRow): string | null {
+  return account.accountType === 'adult' ? account.id : account.parentAccountId ?? null;
+}
+
 export async function createRoom(account: AccountRow, input: { name: string; type: 'text' | 'voice' }): Promise<RoomView> {
+  const familyId = familyIdOf(account);
+  if (!familyId) throw new Error('NO_PARENT');
   const roomId = id('rom');
   await db.transaction(async (tx) => {
     await tx.insert(rooms).values({
@@ -43,6 +64,7 @@ export async function createRoom(account: AccountRow, input: { name: string; typ
       name: input.name,
       type: input.type,
       createdBy: account.id,
+      familyId,
       friendshipId: null,
       createdAt: now(),
     });
@@ -52,15 +74,19 @@ export async function createRoom(account: AccountRow, input: { name: string; typ
 }
 
 export async function listRooms(account: AccountRow): Promise<RoomView[]> {
+  const familyId = familyIdOf(account);
   const rows = await db.select().from(rooms);
   const memberRows = await db.select().from(roomMembers);
   const counts = new Map<string, number>();
   for (const member of memberRows) counts.set(member.roomId, (counts.get(member.roomId) ?? 0) + 1);
   const myRooms = new Set(memberRows.filter((member) => member.accountId === account.id).map((member) => member.roomId));
   return rows
-    // Familienräume (fam_*) sind privat und nur für die eigene Familie sichtbar.
-    .filter((room) => (room.type === 'text' || room.type === 'voice')
-      && (!room.id.startsWith('fam_') || myRooms.has(room.id)))
+    .filter((room) => {
+      if (room.type === 'dm') return myRooms.has(room.id);
+      if (room.id.startsWith('fam_')) return myRooms.has(room.id);
+      // Normale Text-/Voice-Räume gehören genau einer Familie.
+      return Boolean(familyId) && room.familyId === familyId;
+    })
     .map((room) => toRoomView(room, counts.get(room.id) ?? 0));
 }
 
@@ -84,6 +110,12 @@ export async function ensureCanUseRoom(account: AccountRow, roomId: string): Pro
       .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.accountId, account.id)));
     if (!member.length) throw new Error('NOT_A_MEMBER');
     return room;
+  }
+
+  // Normale Räume sind strikt familiengebunden.
+  const familyId = familyIdOf(account);
+  if (!room.id.startsWith('fam_') && (!familyId || room.familyId !== familyId)) {
+    throw new Error('NOT_ALLOWED');
   }
 
   const member = await db.select().from(roomMembers)
@@ -112,8 +144,26 @@ export async function listMessages(roomId: string, limit: number, before?: numbe
   const ordered = rows.reverse();
   const replyIds = [...new Set(ordered.map((m) => m.replyToId).filter((v): v is string => !!v))];
   const replyRows = replyIds.length > 0 ? await db.select().from(messages).where(inArray(messages.id, replyIds)) : [];
-  const replyMap = new Map(replyRows.map((m) => [m.id, { id: m.id, authorId: m.authorId, body: m.deletedAt ? '' : m.body, createdAt: m.createdAt } satisfies MessageReplyView]));
-  return ordered.map((m) => toMessageView(m, m.replyToId ? replyMap.get(m.replyToId) ?? null : null));
+
+  // Autorennamen mitliefern, damit im Chat „Finn" statt „8799B3" steht.
+  const authorIds = [...new Set([...ordered.map((m) => m.authorId), ...replyRows.map((m) => m.authorId)])];
+  const authorRows = authorIds.length > 0
+    ? await db.select().from(accounts).where(inArray(accounts.id, authorIds))
+    : [];
+  const authorMap = new Map(authorRows.map((account) => [account.id, toAuthor(account)]));
+
+  const replyMap = new Map(replyRows.map((m) => [m.id, {
+    id: m.id,
+    authorId: m.authorId,
+    author: authorMap.get(m.authorId) ?? null,
+    body: m.deletedAt ? '' : m.body,
+    createdAt: m.createdAt,
+  } satisfies MessageReplyView]));
+  return ordered.map((m) => toMessageView(
+    m,
+    m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
+    authorMap.get(m.authorId) ?? null,
+  ));
 }
 
 const PROFANITY = [
@@ -162,7 +212,7 @@ export async function addMessage(account: AccountRow, roomId: string, body: stri
     replyToId: replyToId ?? null,
   };
   await db.insert(messages).values(message);
-  const view = toMessageView(message, replyTo);
+  const view = toMessageView(message, replyTo, toAuthor(account));
   emitMessage(roomId, view);
   return view;
 }
