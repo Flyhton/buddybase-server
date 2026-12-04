@@ -50,7 +50,7 @@ export function AuthScreen({
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
       <header className="border-b border-surface-container-high/70 bg-surface-container-lowest/80 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <BuddyBaseLogo variant="badge" theme="light" size={34} />
+          <BuddyBaseLogo variant="badge" theme="light" size={34} showDomain={false} />
           <nav className="flex items-center gap-2">
             <a
               className="hidden sm:inline-flex px-3 py-2 rounded-lg font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low transition-colors"
@@ -59,18 +59,19 @@ export function AuthScreen({
               Zur Website
             </a>
             <a
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary-container/10 text-primary font-label-md text-label-md hover:bg-primary-container/15 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary-container/10 text-primary font-label-md text-label-md hover:bg-primary-container/15 transition-colors whitespace-nowrap"
               href="https://buddy-base.de/download"
             >
               <span className="material-symbols-outlined text-[18px]">download</span>
-              Kinder-Client
+              <span className="hidden sm:inline">Kinder-Client</span>
+              <span className="sm:hidden">Client</span>
             </a>
           </nav>
         </div>
       </header>
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 py-10 lg:py-16 grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-        <section className="space-y-6">
+        <section className="space-y-6 order-2 lg:order-1">
           <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary-container/10 text-primary font-label-sm text-label-sm">
             <span className="material-symbols-outlined text-[16px]">verified_user</span>
             Eltern-Portal · DSGVO · Server in Deutschland
@@ -110,7 +111,7 @@ export function AuthScreen({
         </section>
 
         <form
-          className="w-full bg-surface-container-lowest rounded-3xl border border-surface-container-high/70 shadow-bb-banner p-6 sm:p-8 space-y-4"
+          className="w-full bg-surface-container-lowest rounded-3xl border border-surface-container-high/70 shadow-bb-banner p-6 sm:p-8 space-y-4 order-1 lg:order-2"
           onSubmit={onSubmit}
         >
           <div className="space-y-1">
@@ -146,6 +147,7 @@ export function AuthScreen({
           {authMode === 'register' && (
             <>
               <label className="bb-label">Name der Familie<input className="bb-input" value={familyName} onChange={(e) => setFamilyName(e.target.value)} required minLength={2} placeholder="Familie Weber" /></label>
+              <p className="font-body-sm text-body-sm text-outline -mt-1">Einmalig festgelegt – später nur über den Support änderbar.</p>
               <label className="bb-label">Dein Name<input className="bb-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} placeholder="Markus" /></label>
             </>
           )}
