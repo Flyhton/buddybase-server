@@ -1,6 +1,13 @@
 # BuddyBase – To-Dos / Backlog
 
-Stand: 02.12.2026
+Stand: 04.12.2026
+
+## ⚠️ Deploy-Regel (Website)
+
+Nach **jedem** Upload nach `/var/www/html` muss `deploy/fix-www-permissions.sh` laufen.
+`scp` legt Ordner mit restriktivem umask an (`700`) → Apache liefert **403** auf `/assets`
+(Logo, Icons, Fonts kaputt). Besser: `deploy/deploy-www.sh` verwenden – das uploadet und
+setzt die Rechte in einem Schritt.
 
 ## Nächster Sprint: Räume administrieren
 
@@ -32,6 +39,15 @@ Stand: 02.12.2026
 - [ ] **Support ohne Chat-Einsicht:** keine Nachrichteninhalte, keine Voice-Mitschnitte, keine Impersonation in Kinder-Chats – nur administrative Metadaten.
 - [ ] **Datenschutz:** Statistiken aggregiert/anonymisiert, Support-Aktionen nur mit nachvollziehbarem Grund und Audit-Trail, DSGVO-Löschung sauber abbilden.
 - [ ] **Sicherheit:** Admin-Panel getrennt deployen (eigener Port/Subdomain), Rate-Limits und Session-Handling wie beim Hauptlogin.
+
+## Nächster Schritt: SEO, Accessibility, Wartbarkeit
+
+- [ ] OG-/Twitter-Tags + Canonical für Start/Kids/Eltern; `sitemap.xml`, `robots.txt`.
+- [ ] Aussagekräftige `alt`-Texte, Fokus-Ringe, Kontrast (WCAG AA) prüfen.
+- [ ] Header/Footer der vier HTML-Seiten als Build-Partial (Include) teilen, damit sie nicht auseinanderlaufen.
+- [ ] Hero-Bild in höherer Auflösung (Quelle ist 512 px → auf Retina weich).
+- [ ] Tap-Targets der dekorativen Mockups (Zeit-Presets, Reaktions-Chips) prüfen.
+- [ ] Version auf statischen Seiten automatisch aus dem Release ziehen.
 
 ## Später
 
